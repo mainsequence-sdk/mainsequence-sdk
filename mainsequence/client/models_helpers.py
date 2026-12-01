@@ -16,7 +16,7 @@ from .base import (
     BasePydanticModel,
     CurrentCodeRepositoryBranchCollectionMixin,
 )
-from .exceptions import raise_for_response
+from .exceptions import ServerError, raise_for_response
 from .object_access import AccessManagedObjectMixin
 from .observability import (
     EnvironmentLogSearchMixin,
@@ -488,6 +488,23 @@ class Job(
         return r.json()
 
 
+JOB_RUN_ABORT_FAILED = "job_run_abort_failed"
+
+
+class JobRunAbortFailedError(ServerError):
+    """The platform could not stop a run, and recorded nothing.
+
+    The platform answers ``503`` with ``code`` ``job_run_abort_failed`` when the
+    cluster does not accept the stop. The run keeps its status and may still be
+    running. Abort it again: the call is safe to repeat, and a run that has
+    finished meanwhile answers ``200`` with its status.
+    """
+
+    def __init__(self, message: str, *, job_run_uid: str, response=None, payload=None):
+        super().__init__(message, response=response, payload=payload)
+        self.job_run_uid = job_run_uid
+
+
 class JobRun(
     EnvironmentLogSearchMixin,
     OwnerLogMixin,
@@ -723,22 +740,25 @@ class JobRun(
 
         This hits:
             POST /job-runs/{uid}/status/
+
+        ``status`` and ``git_hash`` are sent in the JSON body; one left out, or
+        ``None``, is not sent.
         """
         job_run_uid = self._public_detail_reference()
         url = f"{self.get_object_url()}/{job_run_uid}/status/"
         s = self.build_session()
-        payload: dict[str, Any] = {}
+        body: dict[str, Any] = {}
         if status is not None:
-            payload["status"] = status
+            body["status"] = status
         if git_hash is not None:
-            payload["git_hash"] = git_hash
+            body["git_hash"] = git_hash
 
         r = make_request(
             s=s,
             loaders=self.LOADERS,
             r_type="POST",
             url=url,
-            payload=payload,
+            payload={"json": body},
             time_out=timeout,
         )
 
@@ -746,6 +766,74 @@ class JobRun(
             raise_for_response(r)
 
         return r.json()
+
+    def abort(self, *, timeout: int | float | None = None) -> dict[str, Any]:
+        """Stop this run. The same call as :meth:`abort_by_uid` with this run's UID."""
+        return type(self).abort_by_uid(self._public_detail_reference(), timeout=timeout)
+
+    @classmethod
+    def abort_by_uid(
+        cls,
+        uid: str | UUID,
+        *,
+        timeout: int | float | None = None,
+    ) -> dict[str, Any]:
+        """Stop a run that has not finished, by its UID, without reading it first.
+
+        Sends ``POST /job-runs/{uid}/abort-run/`` with no body, as the session's
+        own credential. The platform deletes the run's Kubernetes Job, so its
+        process gets ``SIGTERM`` and 30 seconds before it is killed, and records
+        the run ``ABORTED``. The call returns once the platform has done that; it
+        does not wait for the process to exit.
+
+        Returns the platform's answer, with ``message``, ``job_run_uid`` and
+        ``status``. ``status`` is ``"ABORTED"`` when this call stopped the run.
+        A run that had already finished, or finishes while the abort runs, keeps
+        its status (``SUCCEEDED``, ``FAILED`` or ``ABORTED``) and is answered
+        the same way, without raising.
+
+        Stopping a run needs the ``jobs.abort`` action on its Job, which the
+        policies ``runner``, ``sized_runner``, ``editor`` and ``owner`` hold and
+        ``viewer`` does not.
+
+        Raises:
+            JobRunAbortFailedError: the platform could not stop the run (``503``
+                ``job_run_abort_failed``). Nothing was recorded and the run keeps
+                its status; call again.
+            PermissionDeniedError: the caller sees the run but lacks
+                ``jobs.abort`` (``403`` ``missing_action``).
+            NotFoundError: the caller does not see the run (``404``); it is a
+                ``DoesNotExist``.
+
+        ``timeout`` is the timeout of this HTTP request in seconds. The SDK sends
+        the request once and does not retry it.
+        """
+        job_run_uid = cls._coerce_filter_uid(uid, field_name="uid")
+        r = make_request(
+            s=cls.build_session(),
+            loaders=cls.LOADERS,
+            r_type="POST",
+            url=f"{cls.get_object_url()}/{job_run_uid}/abort-run/",
+            payload={},
+            time_out=timeout,
+        )
+        if r.status_code == 200:
+            return r.json()
+        if r.status_code == 503:
+            try:
+                answer = r.json()
+            except ValueError:
+                answer = None
+            if isinstance(answer, dict) and answer.get("code") == JOB_RUN_ABORT_FAILED:
+                raise JobRunAbortFailedError(
+                    f"Job run {job_run_uid} could not be stopped and was not aborted. "
+                    "It keeps its status; call abort again.",
+                    job_run_uid=job_run_uid,
+                    response=r,
+                    payload=answer,
+                )
+        raise_for_response(r)
+        raise ServerError(f"Unexpected answer {r.status_code} to abort-run", response=r)
 
 
 class CodeRepositoryResource(CurrentCodeRepositoryBranchCollectionMixin, BaseObjectOrm, BasePydanticModel):

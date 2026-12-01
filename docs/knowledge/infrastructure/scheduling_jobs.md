@@ -213,6 +213,54 @@ Naming any of the four needs the Job's `run_sized` action; see
 Spot capacity is not offered. `spot` on a Job and on a release is always
 false, and the platform refuses `spot: true`.
 
+## Stop a run
+
+`JobRun.abort()` stops a run that has not finished. `JobRun.abort_by_uid(uid)`
+does the same from the UID alone, without reading the run first, for code that
+kept only the `job_run_uid` that `run_job()` returned.
+
+```python
+from mainsequence.client import JobRun, JobRunAbortFailedError
+
+for attempt in range(3):
+    try:
+        answer = JobRun.abort_by_uid(run_payload["job_run_uid"], timeout=5)
+        break
+    except JobRunAbortFailedError:
+        if attempt == 2:
+            raise
+print(answer["status"])
+```
+
+The platform deletes the run's Kubernetes Job, so the run's process gets
+`SIGTERM` and 30 seconds before it is killed, and records the run `ABORTED`.
+The call returns once the platform has done that; it does not wait for the
+process to exit. The answer holds `message`, `job_run_uid` and `status`:
+
+- `"ABORTED"`, with `"JobRun aborted."`, when this call stopped the run;
+- the run's own status, with `"JobRun had already finished."`, when the run
+  had already `SUCCEEDED`, `FAILED` or been `ABORTED`, or finished while the
+  abort ran. Its status is kept and nothing raises.
+
+When the platform cannot stop the run, for example because the cluster refuses
+the delete, it records nothing and the run keeps its status.
+`abort_by_uid()` then raises `JobRunAbortFailedError`, a `ServerError` for the
+platform's `503` with code `job_run_abort_failed`. Call abort again: it is safe
+to repeat. The SDK sends the request once and does not retry it itself;
+`timeout` is the timeout of that request in seconds.
+
+Stopping a run needs the `jobs.abort` action on its Job: `runner`,
+`sized_runner`, `editor` and `owner` hold it, `viewer` does not. A caller that
+sees the run without the action gets `PermissionDeniedError` with code
+`missing_action`, and one that does not see it `NotFoundError`, a
+`DoesNotExist`.
+
+A run that starts runs of another Job can stop them with its own runtime
+credentials when the workflow file gives its Job `runner` or `sized_runner` on
+that other Job. When a person cancels the orchestrating run, it gets `SIGTERM`
+and its 30 seconds; stopping the runs it started in that time keeps them from
+using compute nobody wants.
+
 ## Caller context in a run
 
 A run created by a request that carried
@@ -271,8 +319,9 @@ A Job's access is decided by its policies:
 
 Each run uses compute and credits and acts with the Job's own workload access,
 which can be broader than yours, and run logs and outputs can contain the data
-the Job processed. `job.run_job()` and `jobs run` need `runner` or more, and
-`jobs update` needs `editor` or `owner`. A run that names its own
+the Job processed. `job.run_job()`, `jobs run` and
+[`JobRun.abort()`](#stop-a-run) need `runner` or more, and `jobs update` needs
+`editor` or `owner`. A run that names its own
 [compute](#choose-the-compute-of-one-run) also needs the Job's `run_sized`
 action, which `sized_runner`, `editor` and `owner` hold and `runner` does not:
 without it `run_job()` raises `PermissionDeniedError` with code

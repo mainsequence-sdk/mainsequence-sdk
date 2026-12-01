@@ -4,6 +4,29 @@ All notable changes to this project should be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows versioned releases.
 
+## [9.0.49] - 2026-12-01
+
+**A Job run can be stopped from the SDK (#276).** New `JobRun.abort()` and
+`JobRun.abort_by_uid(uid)`, which needs no read first, send
+`POST /job-runs/{uid}/abort-run/` with no body. The run's process gets `SIGTERM` and 30
+seconds; the call does not wait for it to exit. The answer holds `message`, `job_run_uid`
+and `status`: `ABORTED` when the call stopped the run, or the run's own status when it had
+already finished, which does not raise.
+
+- New `JobRunAbortFailedError`, a `ServerError` for the platform's `503`
+  `job_run_abort_failed`: the run could not be stopped, nothing was recorded, and abort can
+  be called again. The SDK sends the request once and does not retry it.
+- `403` raises `PermissionDeniedError` (`missing_action`, the run's Job's `jobs.abort`
+  action) and `404` `NotFoundError`, a `DoesNotExist`.
+- The Jobs guide has a "Stop a run" section: which policies may stop a run, and that a run
+  holding `runner` on another Job can stop the runs it started there. The
+  `orchestration_and_releases` skill follows.
+
+**`JobRun.job_run_status()` sends its fields in the JSON body.** It passed `status` and
+`git_hash` to `requests` as keyword arguments, so every call raised `TypeError` before
+anything was sent. It now posts `{"status": ..., "git_hash": ...}`, leaving out a field
+that is `None`.
+
 ## [9.0.48] - 2026-12-01
 
 **The access models declare the sources `own_workload` and `runtime_environment` (#274).**

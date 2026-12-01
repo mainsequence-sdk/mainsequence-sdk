@@ -39,7 +39,7 @@ def test_job_run_status_uses_status_detail_endpoint(monkeypatch):
 
     assert payload == {"message": "Job status updated to RUNNING."}
     assert captured["r_type"] == "POST"
-    assert captured["payload"] == {"status": "RUNNING", "git_hash": "abc123"}
+    assert captured["payload"] == {"json": {"status": "RUNNING", "git_hash": "abc123"}}
     assert str(captured["url"]).endswith(
         "/api/v1/job-runs/4c1d77c8-8a42-42b8-a9c1-06be9a336e5d/status/"
     )
@@ -280,3 +280,143 @@ def test_job_reads_workload_user_uid(extra, expected):
     )
 
     assert job.workload_user_uid == expected
+
+
+JOB_RUN_UID = "4c1d77c8-8a42-42b8-a9c1-06be9a336e5d"
+
+
+class _AbortResponse:
+    def __init__(self, status_code, body):
+        self.status_code = status_code
+        self._body = body
+        self.text = "" if body is None else str(body)
+        self.headers = {}
+
+    def json(self):
+        if self._body is None:
+            raise ValueError("no JSON")
+        return self._body
+
+
+def _abort_platform(monkeypatch, status_code, body):
+    sent = []
+
+    def _fake_make_request(*, s, loaders, r_type, url, payload, time_out):
+        sent.append({"r_type": r_type, "url": url, "payload": payload, "time_out": time_out})
+        return _AbortResponse(status_code, body)
+
+    monkeypatch.setattr(models_helpers_mod, "make_request", _fake_make_request)
+    return sent
+
+
+def _job_run(uid=JOB_RUN_UID):
+    return models_helpers_mod.JobRun(
+        uid=uid,
+        name="demo-run",
+        unique_identifier="jobrun_501",
+        code_repository_uid=None,
+        code_repository_name=None,
+        code_repository_branch_uid=None,
+        code_repository_branch_name=None,
+        organization_environment_uid=ENVIRONMENT_UID,
+        runtime_image_uid="6cfdb152-923e-45b9-a150-c4541c68b0d1",
+        runtime_image_digest="sha256:" + "b" * 64,
+    )
+
+
+def test_job_run_abort_posts_to_the_run_abort_route_with_no_body(monkeypatch):
+    answer = {"message": "JobRun aborted.", "job_run_uid": JOB_RUN_UID, "status": "ABORTED"}
+    sent = _abort_platform(monkeypatch, 200, answer)
+
+    assert _job_run().abort(timeout=10) == answer
+
+    assert len(sent) == 1
+    assert sent[0]["r_type"] == "POST"
+    assert sent[0]["payload"] == {}
+    assert sent[0]["time_out"] == 10
+    assert str(sent[0]["url"]).endswith(f"/api/v1/job-runs/{JOB_RUN_UID}/abort-run/")
+
+
+def test_job_run_abort_by_uid_needs_no_read_and_takes_a_uuid(monkeypatch):
+    from uuid import UUID
+
+    answer = {"message": "JobRun aborted.", "job_run_uid": JOB_RUN_UID, "status": "ABORTED"}
+    sent = _abort_platform(monkeypatch, 200, answer)
+
+    assert models_helpers_mod.JobRun.abort_by_uid(UUID(JOB_RUN_UID)) == answer
+    assert str(sent[0]["url"]).endswith(f"/job-runs/{JOB_RUN_UID}/abort-run/")
+
+
+def test_aborting_a_run_that_had_already_finished_returns_its_status(monkeypatch):
+    answer = {
+        "message": "JobRun had already finished.",
+        "job_run_uid": JOB_RUN_UID,
+        "status": "SUCCEEDED",
+    }
+    _abort_platform(monkeypatch, 200, answer)
+
+    assert models_helpers_mod.JobRun.abort_by_uid(JOB_RUN_UID)["status"] == "SUCCEEDED"
+
+
+def test_a_stop_the_platform_could_not_make_raises_a_retryable_error(monkeypatch):
+    answer = {
+        "code": "job_run_abort_failed",
+        "detail": "The run could not be stopped and was not aborted. Retry the abort.",
+        "job_run_uid": JOB_RUN_UID,
+        "retryable": True,
+    }
+    sent = _abort_platform(monkeypatch, 503, answer)
+
+    with pytest.raises(models_helpers_mod.JobRunAbortFailedError) as caught:
+        models_helpers_mod.JobRun.abort_by_uid(JOB_RUN_UID)
+
+    assert isinstance(caught.value, models_helpers_mod.ServerError)
+    assert caught.value.job_run_uid == JOB_RUN_UID
+    assert caught.value.payload == answer
+    assert caught.value.status_code == 503
+    assert len(sent) == 1
+
+
+@pytest.mark.parametrize("body", [{"detail": "Service unavailable"}, None])
+def test_another_503_stays_a_server_error(monkeypatch, body):
+    _abort_platform(monkeypatch, 503, body)
+
+    with pytest.raises(models_helpers_mod.ServerError) as caught:
+        models_helpers_mod.JobRun.abort_by_uid(JOB_RUN_UID)
+
+    assert not isinstance(caught.value, models_helpers_mod.JobRunAbortFailedError)
+
+
+def test_a_caller_without_the_abort_action_is_refused(monkeypatch):
+    from mainsequence.client.exceptions import PermissionDeniedError
+
+    _abort_platform(
+        monkeypatch,
+        403,
+        {"code": "missing_action", "required_action": "jobs.abort", "detail": "Missing action."},
+    )
+
+    with pytest.raises(PermissionDeniedError) as caught:
+        models_helpers_mod.JobRun.abort_by_uid(JOB_RUN_UID)
+
+    assert caught.value.payload["required_action"] == "jobs.abort"
+
+
+def test_a_run_the_caller_does_not_see_raises_does_not_exist(monkeypatch):
+    from mainsequence.client.utils import DoesNotExist
+
+    _abort_platform(monkeypatch, 404, {"detail": "Not found."})
+
+    with pytest.raises(DoesNotExist):
+        models_helpers_mod.JobRun.abort_by_uid(JOB_RUN_UID)
+
+
+def test_abort_without_a_uid_sends_nothing(monkeypatch):
+    sent = _abort_platform(monkeypatch, 200, {})
+
+    with pytest.raises(TypeError):
+        models_helpers_mod.JobRun.abort_by_uid("  ")
+    with pytest.raises(ValueError):
+        _job_run(uid=None).abort()
+
+    assert sent == []
