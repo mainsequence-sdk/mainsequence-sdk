@@ -37,6 +37,7 @@ from mainsequence.client.models_user import OrganizationEnvironment, Team
 from mainsequence.client.object_access import (
     AccessBinding,
     AccessComputedRow,
+    AccessExplanationPath,
     AccessListing,
     AccessManagedObjectMixin,
     AccessObjectReference,
@@ -353,6 +354,7 @@ def test_the_computed_row_declares_every_source_and_says_what_a_missing_policy_m
         "membership",
         "inherited",
         "manager",
+        "own_workload",
     )
     policy = AccessComputedRow.model_fields["policy"].description
     assert "`role`" in policy and "`manager`" in policy
@@ -592,6 +594,57 @@ def test_explain_access_sends_the_action_and_reads_every_path(monkeypatch):
     assert theirs.allowed is False
     assert theirs.paths == []
     assert theirs.granting_policies == ["organization-teams.owner"]
+
+
+def test_a_jobs_own_workload_row_names_its_workload_without_a_warning(reported_lines):
+    row = AccessComputedRow.model_validate(
+        {
+            "source": "own_workload",
+            "detail": "The Job's workload User reads the Job and its runs.",
+            "policy": "jobs.viewer",
+            "principal": {
+                "type": "user",
+                "uid": USER_UID,
+                "name": "",
+                "email": None,
+                "identity_type": "workload",
+            },
+        }
+    )
+
+    assert row.source == "own_workload"
+    assert row.policy == "jobs.viewer"
+    assert isinstance(row.principal, AccessPrincipal)
+    assert (row.principal.uid, row.principal.identity_type) == (USER_UID, "workload")
+    assert (row.relation, row.parent, row.parent_policy) == (None, None, None)
+    assert reported_lines == []
+
+
+def test_the_explanation_path_declares_every_source(reported_lines):
+    assert value_sets.declared_values(AccessExplanationPath.model_fields["source"]) == (
+        "role",
+        "direct",
+        "team",
+        "membership",
+        "manager",
+        "inherited",
+        "own_workload",
+        "runtime_environment",
+    )
+    paths = [
+        AccessExplanationPath.model_validate(path)
+        for path in (
+            {"source": "own_workload", "policy": "jobs.viewer"},
+            {"source": "runtime_environment", "policy": "organization-environments.observer"},
+            {"source": "membership", "policy": "organizations.member"},
+        )
+    ]
+
+    assert [path.source for path in paths] == ["own_workload", "runtime_environment", "membership"]
+    assert all(path.binding_uid is None and path.team_uid is None for path in paths)
+    description = AccessExplanationPath.model_fields["source"].description
+    assert "Organization" in description and "`runtime_environment`" in description
+    assert reported_lines == []
 
 
 def test_a_refused_action_raises_permission_denied_with_the_platforms_answer(monkeypatch):

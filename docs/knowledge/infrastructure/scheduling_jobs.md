@@ -294,7 +294,9 @@ policy is held on the branch or passed down from its repository or a Project.
 A release's backing Job takes its release's policies instead: `viewer` gives
 `viewer`, `editor` and `owner` give `editor`, and `user` gives nothing.
 `get_access()` shows each of those as a `computed` row with `source`
-`inherited`. A backing Job is changed, run and deleted with its release, so on
+`inherited`, and, on a standalone Job, one more row with `source`
+`own_workload`: the Job's own workload identity, named in `principal`, with
+`jobs.viewer`. A backing Job is changed, run and deleted with its release, so on
 it an update raises `BadRequestError` and a run or a delete `ConflictError`,
 whatever you hold. Every policy on a Job gives `viewer` on the Artifacts its
 runs published; see [Who can use an Artifact](artifacts.md#who-can-use-an-artifact).
@@ -316,7 +318,18 @@ with a workload's runtime credentials they reach only the Jobs of that
 workload's Environment. A refused change raises `PermissionDeniedError`, whose
 `payload` names the `required_action` and the `granting_policies`. A repository
 workflow file's `access` entry for a Job gives its workload the policy it
-names, such as `policy: runner`. `mainsequence access policies --type jobs`
+names, such as `policy: runner`.
+
+A standalone Job's runs need no `access` entry to read their own Job. With its
+own runtime credentials a run reads the Job, every run of that Job, its own
+included, and their outputs: `JobRun.get_by_uid` on any of them, and a runs
+listing filtered by the Job (`job__uid`). That is `jobs.viewer` on that one Job
+and nothing more:
+
+- it cannot write to another run of the same Job (status, outputs, startup
+  state) or abort one, which answers `403`;
+- it cannot reach another Job, even one on the same branch: those answer `404`;
+- a release's backing Job is not covered: it runs as its release. `mainsequence access policies --type jobs`
 lists the policies with their actions, and
 [Who Has Access to an Object](object_access.md) describes every method and
 model.

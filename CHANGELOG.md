@@ -4,6 +4,22 @@ All notable changes to this project should be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows versioned releases.
 
+## [9.0.48] - 2026-12-01
+
+**The access models declare the sources `own_workload` and `runtime_environment` (#274).**
+`AccessComputedRow.source` declares `own_workload`: a standalone Job's own workload identity,
+named in `principal`, holds `jobs.viewer` on that Job. It is the first computed row besides
+`inherited` with a `principal`. `AccessExplanationPath.source` declares `own_workload` and
+`runtime_environment` (a workload identity on its own Environment,
+`organization-environments.observer`), and `membership` now also covers a person's own
+Organization (`organizations.member`). Reading these rows no longer logs a "does not declare"
+warning.
+
+- The Jobs guide says a standalone Job's runs read their own Job, its runs and their outputs
+  without an `access` entry, and what they still cannot do: write to or abort another run,
+  reach another Job, or cover a release's backing Job. Who Has Access to an Object describes the
+  new values.
+
 ## [9.0.47] - 2026-11-27
 
 **A FastAPI application can call another release for the person whose request it serves

@@ -292,10 +292,10 @@ Every method also takes `timeout`.
 
 | Field | Meaning |
 | --- | --- |
-| `source` | `role` (Organization admins), `membership` (a Team's members, who hold `organization-teams.member`), `inherited` (one holder of a policy on a parent object that passes down) or `manager` (the managers of the workload identity that created the object) |
+| `source` | `role` (Organization admins), `membership` (a Team's members, who hold `organization-teams.member`), `inherited` (one holder of a policy on a parent object that passes down), `manager` (the managers of the workload identity that created the object) or `own_workload` (a standalone Job's own workload identity, which holds `jobs.viewer` on its Job) |
 | `detail` | Who receives the access, in words |
 | `policy` | The policy id the access amounts to. `None` on a `role` row, because admins hold every action, and on a `manager` row, because the managers hold the creator's rights |
-| `principal` | `AccessPrincipal`: who holds the parent policy, on an `inherited` row; `None` on the others |
+| `principal` | `AccessPrincipal`: who holds the access. On an `inherited` row the holder of the parent policy, on an `own_workload` row the Job's workload identity; `None` on the others |
 | `relation` | How the object relates to the parent, on an `inherited` row, for example `full-directory-team`: the full-directory team's `viewer` policy gives `viewer` on every team |
 | `parent` | `AccessObjectReference`: the parent object's `resource_type` and `uid`, on an `inherited` row |
 | `parent_policy` | The policy id held on the parent, on an `inherited` row |
@@ -331,7 +331,7 @@ Every method also takes `timeout`.
 | `action` | The action explained |
 | `allowed` | Whether the principal may perform it |
 | `in_scope` | Whether the object is within the principal's reach at all: their Organization and, for objects that live in an Environment, an Environment they are admitted to |
-| `paths` | `AccessExplanationPath` rows, one for each way the action is given. `source` is `role`, `direct` (a binding to the principal), `team` (a binding to a Team they belong to, named by `team_uid`), `membership` (membership of the Team itself), `manager` (managing the workload identity that created the object) or `inherited` (a policy held on a related object, named by `relation` and `parent_policy`). `policy`, `binding_uid` and `detail` say more when they apply |
+| `paths` | `AccessExplanationPath` rows, one for each way the action is given. `source` is `role`, `direct` (a binding to the principal), `team` (a binding to a Team they belong to, named by `team_uid`), `membership` (a member policy held through membership: of the Team itself, or of a person's own Organization, `organizations.member`), `manager` (managing the workload identity that created the object), `inherited` (a policy held on a related object, named by `relation` and `parent_policy`), `own_workload` (a Job's workload identity on its own Job, `jobs.viewer`) or `runtime_environment` (a workload identity on its own Environment, `organization-environments.observer`). `policy`, `binding_uid` and `detail` say more when they apply; the last two sources carry only `policy` |
 | `blocked_by_rule` | Whether a platform rule blocks the action on this object for everyone, Organization admins included |
 | `granting_policies` | The policies that contain the action: what to ask for |
 
