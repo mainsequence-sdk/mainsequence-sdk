@@ -180,17 +180,23 @@ class AccessComputedRow(BasePydanticModel):
     holds `parent_policy` on `parent`, which gives `policy` here through
     `relation`. A `manager` row is the managers of the workload identity that
     created the object, who hold its creator's rights; it names no policy
-    either. Only an `inherited` row carries `principal`, `relation`, `parent`
-    and `parent_policy`.
+    either. An `own_workload` row is a standalone Job's own workload identity,
+    named in `principal`, which holds `jobs.viewer` on that Job: its runs read
+    the Job, its runs and their outputs. `principal` is set on an `inherited`
+    and an `own_workload` row; only an `inherited` row carries `relation`,
+    `parent` and `parent_policy`.
     """
 
-    source: OpenValueSet[Literal["role", "membership", "inherited", "manager"]] = Field(
+    source: OpenValueSet[
+        Literal["role", "membership", "inherited", "manager", "own_workload"]
+    ] = Field(
         ...,
         description=(
             "`role` for the Organization admin role, `membership` for the access Team "
             "members hold on their Team, `inherited` for a holder of a policy on a parent "
-            "object that passes down, and `manager` for the managers of the workload "
-            "identity that created the object."
+            "object that passes down, `manager` for the managers of the workload "
+            "identity that created the object, and `own_workload` for a standalone Job's "
+            "own workload identity, which holds `jobs.viewer` on its Job."
         ),
     )
     detail: str = Field("", description="Who receives this access, in words.")
@@ -204,7 +210,10 @@ class AccessComputedRow(BasePydanticModel):
     )
     principal: AccessPrincipal | None = Field(
         None,
-        description="Who holds the parent policy, on an `inherited` row; None on the others.",
+        description=(
+            "Who holds the access: the holder of the parent policy on an `inherited` row, "
+            "the Job's workload identity on an `own_workload` row; None on the others."
+        ),
     )
     relation: str | None = Field(
         None,
@@ -254,14 +263,28 @@ class AccessExplanationPath(BasePydanticModel):
     """One way an action is given to the principal an explanation is about."""
 
     source: OpenValueSet[
-        Literal["role", "direct", "team", "membership", "manager", "inherited"]
+        Literal[
+            "role",
+            "direct",
+            "team",
+            "membership",
+            "manager",
+            "inherited",
+            "own_workload",
+            "runtime_environment",
+        ]
     ] = Field(
         ...,
         description=(
             "`role` (Organization admin), `direct` (a binding to the principal), `team` "
-            "(a binding to a Team the principal belongs to), `membership` (membership of "
-            "the Team itself), `manager` (managing the workload that created the object) "
-            "or `inherited` (a policy held on a related parent object)."
+            "(a binding to a Team the principal belongs to), `membership` (a member "
+            "policy held through membership: of the Team itself, or of the person's own "
+            "Organization), `manager` (managing the workload that created the object), "
+            "`inherited` (a policy held on a related parent object), `own_workload` (a "
+            "Job's workload identity on its own Job, `jobs.viewer`) or "
+            "`runtime_environment` (a workload identity on its own Environment, "
+            "`organization-environments.observer`). The last two carry no "
+            "`binding_uid`, `team_uid`, `relation` or `detail`."
         ),
     )
     policy: str | None = Field(None, description="The policy id that gives the action.")
