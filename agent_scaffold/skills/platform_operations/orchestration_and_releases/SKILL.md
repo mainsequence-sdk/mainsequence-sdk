@@ -184,6 +184,26 @@ run = JobRun.get_by_uid(run_payload["job_run_uid"])
 Spot capacity is not offered: `spot` on a Job and on a release is always
 false, and the platform refuses `spot: true`. Do not set it.
 
+Stop a run with `JobRun.abort()`, or `JobRun.abort_by_uid(uid)` when only the
+`job_run_uid` from `run_job()` is at hand:
+
+```python
+answer = JobRun.abort_by_uid(run_payload["job_run_uid"], timeout=5)
+```
+
+- The process gets `SIGTERM` and 30 seconds; the call does not wait for it to
+  exit. The answer's `status` is `"ABORTED"` when the call stopped the run, or
+  the run's own status when it had already finished. A finished run does not
+  raise.
+- `JobRunAbortFailedError` (a `ServerError`, `503` `job_run_abort_failed`)
+  means the platform could not stop the run and recorded nothing. Call abort
+  again; it is safe to repeat, and the SDK does not retry it.
+- It needs `jobs.abort` on the run's Job (`runner`, `sized_runner`, `editor`,
+  `owner`). Without it: `PermissionDeniedError` with `missing_action`.
+- A run that starts runs of another Job, with `runner` on that Job from the
+  workflow file, should stop them when it gets `SIGTERM`, within its own 30
+  seconds.
+
 Current support matrix:
 
 | Invocation | Argument support |
