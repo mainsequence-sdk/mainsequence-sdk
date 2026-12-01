@@ -723,22 +723,25 @@ class JobRun(
 
         This hits:
             POST /job-runs/{uid}/status/
+
+        ``status`` and ``git_hash`` are sent in the JSON body; one left out, or
+        ``None``, is not sent.
         """
         job_run_uid = self._public_detail_reference()
         url = f"{self.get_object_url()}/{job_run_uid}/status/"
         s = self.build_session()
-        payload: dict[str, Any] = {}
+        body: dict[str, Any] = {}
         if status is not None:
-            payload["status"] = status
+            body["status"] = status
         if git_hash is not None:
-            payload["git_hash"] = git_hash
+            body["git_hash"] = git_hash
 
         r = make_request(
             s=s,
             loaders=self.LOADERS,
             r_type="POST",
             url=url,
-            payload=payload,
+            payload={"json": body},
             time_out=timeout,
         )
 

@@ -39,7 +39,7 @@ def test_job_run_status_uses_status_detail_endpoint(monkeypatch):
 
     assert payload == {"message": "Job status updated to RUNNING."}
     assert captured["r_type"] == "POST"
-    assert captured["payload"] == {"status": "RUNNING", "git_hash": "abc123"}
+    assert captured["payload"] == {"json": {"status": "RUNNING", "git_hash": "abc123"}}
     assert str(captured["url"]).endswith(
         "/api/v1/job-runs/4c1d77c8-8a42-42b8-a9c1-06be9a336e5d/status/"
     )
