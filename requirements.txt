@@ -5,7 +5,7 @@ annotated-doc==0.0.7
     # via typer
 annotated-types==0.8.0
     # via pydantic
-cachetools==8.0.2
+cachetools==8.0.3
     # via mainsequence
 certifi==2026.11.20
     # via
@@ -132,7 +132,7 @@ shellingham==1.5.4
     # via typer
 structlog==26.1.0
     # via mainsequence
-typer==0.29.2
+typer==0.29.3
     # via mainsequence
 typing-extensions==4.16.0
     # via
