@@ -4,6 +4,17 @@ All notable changes to this project should be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows versioned releases.
 
+## [9.0.51] - 2026-12-06
+
+**The documentation no longer describes a Light User (#285).** The platform has one kind of
+seat: a person who holds it has the `user` product role and can build, and a person without a
+seat holds no product role. The Users and access, Notifications and Code repositories guides
+now describe a person without a seat instead of a Light User. Such a person, unless an
+Organization Admin, can send notifications only to themselves; a person with a seat, and an
+Organization Admin with or without a seat, can send to themselves, to members of teams they
+can access and to those teams. Documentation only; no request, response field or CLI behaviour
+changes.
+
 ## [9.0.50] - 2026-12-06
 
 **Platform-managed secrets are described without the hosted database example (#282).** The

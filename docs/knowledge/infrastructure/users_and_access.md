@@ -293,7 +293,10 @@ For most practical workflows, the important roles are:
 
 - `Organization Admin`
 - `Dev User`
-- `Light User`
+
+A person without a seat is a member of the organization who holds no product
+role and mostly consumes outputs. There is one kind of seat: a person who holds
+it has the platform's `user` product role and can build.
 
 Use roles to think about broad responsibility:
 
