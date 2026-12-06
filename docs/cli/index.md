@@ -525,8 +525,7 @@ Who can use a secret is decided by its policies: `reader` sees it, never its
 value; `value_reader` also reads its current value; `editor` also reads earlier
 values, sets a new value, deletes it and sees who has access; `owner` also
 decides who has access. The person or workload that creates a secret holds
-`owner`. A secret the platform manages, such as a hosted database password,
-cannot get a new value or be deleted.
+`owner`. A secret the platform manages cannot get a new value or be deleted.
 
 - `access list` prints the policies attached to the secret, each with its
   binding UID, policy id, principal and source, and the access the platform

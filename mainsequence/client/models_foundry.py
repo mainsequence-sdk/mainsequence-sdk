@@ -1065,8 +1065,8 @@ class Secret(
     deletes it and sees who has access; `owner` also decides who has access.
     The person or workload that creates a Secret holds `owner`, and
     Organization admins hold every action. The policies go to people, workload
-    identities and Teams. A Secret the platform manages, such as a hosted
-    database password, cannot get a new value or be deleted, by anyone.
+    identities and Teams. A Secret the platform manages cannot get a new value
+    or be deleted, by anyone.
 
     `get()` and `get_by_uid()` read the current value. Without the Secret's
     `read_value` action they raise `PermissionDeniedError`, whose `payload`

@@ -4,6 +4,19 @@ All notable changes to this project should be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows versioned releases.
 
+## [9.0.50] - 2026-12-06
+
+**Platform-managed secrets are described without the hosted database example (#282).** The
+platform no longer offers hosted databases, so the `Secret` docstring, the CLI reference, the
+constants and secrets guide and the `access_control_and_sharing` skill no longer give "a hosted
+database password" as the example of a secret the platform manages. The rule is unchanged: such
+a secret cannot get a new value or be deleted, and those requests answer `409`. Documentation
+only; no request, response field or CLI behaviour changes.
+
+**Dependency security fix.** The development lockfile upgrades filelock, which pre-commit brings in
+through virtualenv, from 4.2.4 to 4.3.3 for the advisories fixed in 4.3.0 and
+4.2.12. The SDK's own requirements are unchanged.
+
 ## [9.0.49] - 2026-12-01
 
 **A Job run can be stopped from the SDK (#276).** New `JobRun.abort()` and

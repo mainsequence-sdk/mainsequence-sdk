@@ -793,7 +793,7 @@ def test_secrets_delete_reports_that_a_managed_secret_cannot_be_deleted(
     cli_mod, runner, monkeypatch
 ):
     managed = (
-        "This secret is managed by hosted_database and cannot be deleted through the "
+        "This secret is managed by the platform and cannot be deleted through the "
         "generic secret endpoint."
     )
     _point_the_cli_at_a_mocked_backend(
@@ -801,7 +801,7 @@ def test_secrets_delete_reports_that_a_managed_secret_cannot_be_deleted(
         monkeypatch,
         _Response(200, _secret_detail()),
         _Response(200, _secret_detail()),
-        _Response(409, {"detail": managed, "managed_by": "hosted_database"}),
+        _Response(409, {"detail": managed, "managed_by": "platform"}),
         environment_uid=ENVIRONMENT_UID,
     )
 
