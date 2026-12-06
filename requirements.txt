@@ -5,7 +5,7 @@ annotated-doc==0.0.7
     # via typer
 annotated-types==0.8.0
     # via pydantic
-cachetools==8.0.2
+cachetools==8.0.5
     # via mainsequence
 certifi==2026.11.20
     # via
@@ -21,7 +21,7 @@ colorama==0.4.6 ; sys_platform == 'win32'
     # via typer
 concurrent-log-handler==0.9.31
     # via mainsequence
-cryptography==50.0.2
+cryptography==51.0.0
     # via
     #   pyjwt
     #   secretstorage
@@ -29,7 +29,7 @@ googleapis-common-protos==1.76.0
     # via
     #   opentelemetry-exporter-otlp-proto-grpc
     #   opentelemetry-exporter-otlp-proto-http
-grpcio==1.85.4
+grpcio==1.86.0
     # via opentelemetry-exporter-otlp-proto-grpc
 idna==3.20
     # via requests
@@ -53,7 +53,7 @@ more-itertools==11.2.1
     # via
     #   jaraco-classes
     #   jaraco-functools
-opentelemetry-api==1.45.2
+opentelemetry-api==1.45.3
     # via
     #   mainsequence
     #   opentelemetry-exporter-http-transport
@@ -63,21 +63,21 @@ opentelemetry-api==1.45.2
     #   opentelemetry-semantic-conventions
 opentelemetry-exporter-http-transport==0.66b1
     # via opentelemetry-exporter-otlp-proto-http
-opentelemetry-exporter-otlp==1.45.2
+opentelemetry-exporter-otlp==1.45.3
     # via mainsequence
 opentelemetry-exporter-otlp-common==0.66b1
     # via
     #   opentelemetry-exporter-otlp-proto-grpc
     #   opentelemetry-exporter-otlp-proto-http
-opentelemetry-exporter-otlp-proto-common==1.45.2
+opentelemetry-exporter-otlp-proto-common==1.45.3
     # via
     #   opentelemetry-exporter-otlp-proto-grpc
     #   opentelemetry-exporter-otlp-proto-http
-opentelemetry-exporter-otlp-proto-grpc==1.45.2
+opentelemetry-exporter-otlp-proto-grpc==1.45.3
     # via opentelemetry-exporter-otlp
-opentelemetry-exporter-otlp-proto-http==1.45.2
+opentelemetry-exporter-otlp-proto-http==1.45.3
     # via opentelemetry-exporter-otlp
-opentelemetry-proto==1.45.2
+opentelemetry-proto==1.45.3
     # via
     #   opentelemetry-exporter-otlp-proto-common
     #   opentelemetry-exporter-otlp-proto-grpc
@@ -132,7 +132,7 @@ shellingham==1.5.4
     # via typer
 structlog==26.1.0
     # via mainsequence
-typer==0.29.2
+typer==0.29.3
     # via mainsequence
 typing-extensions==4.16.0
     # via
