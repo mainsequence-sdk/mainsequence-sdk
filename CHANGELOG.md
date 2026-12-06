@@ -13,6 +13,10 @@ database password" as the example of a secret the platform manages. The rule is 
 a secret cannot get a new value or be deleted, and those requests answer `409`. Documentation
 only; no request, response field or CLI behaviour changes.
 
+**Dependency security fix.** The development lockfile upgrades filelock, which pre-commit brings in
+through virtualenv, from 4.2.4 to 4.3.3 for the advisories fixed in 4.3.0 and
+4.2.12. The SDK's own requirements are unchanged.
+
 ## [9.0.49] - 2026-12-01
 
 **A Job run can be stopped from the SDK (#276).** New `JobRun.abort()` and
