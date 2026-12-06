@@ -188,8 +188,8 @@ read the value: `Secret.get()` raises `PermissionDeniedError` with
 `required_action` `secrets.read_value`. Use the access methods on `Secret` or
 `mainsequence secrets access list|grant|revoke|explain`. A repository workflow
 file's `access` entry for a secret names the policy it gives (`policy: reader`,
-`value_reader`, `editor` or `owner`). A secret the platform manages, such as a
-hosted database password, cannot get a new value or be deleted.
+`value_reader`, `editor` or `owner`). A secret the platform manages cannot get a
+new value or be deleted.
 
 A `Bucket` is decided by its policies too:
 
