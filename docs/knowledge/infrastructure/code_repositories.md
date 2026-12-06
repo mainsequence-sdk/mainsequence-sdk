@@ -42,8 +42,8 @@ can be attached, and both apply only while the person works in the branch's
 Environment.
 
 The policies go only to people with the platform's `user` product role, to
-workload identities and to Teams; a Light User does not have that role. Using a
-repository needs the role too: a person without it gets
+workload identities and to Teams; a person without a seat does not have that
+role. Using a repository needs the role too: a person without it gets
 `PermissionDeniedError` with `code` `missing_product_role` from every
 repository route, the access routes included, also when a Team they belong to
 holds a policy. That refusal names no policy, because no policy can give it.

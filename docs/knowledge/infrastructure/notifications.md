@@ -43,14 +43,19 @@ Use this for platform-wide operational or administrative messaging, not normal o
 
 ## Who Can Send To Whom
 
-### `LIGHT_USER`
+### A person without a seat
+
+This applies to a person without a seat who is not an Organization Admin.
 
 - can only send notifications to themselves
 - cannot send to other users
 - cannot send to teams
 - cannot send system notifications
 
-### `DEV_USER`
+### A person with a seat, or an Organization Admin
+
+This applies to a person with a seat, and to an Organization Admin with or
+without a seat.
 
 - can send to themselves
 - can send to members of teams they belong to
