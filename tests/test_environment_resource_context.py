@@ -161,38 +161,60 @@ def test_environment_resource_rejects_caller_scope_override():
 
 
 def test_artifact_upload_uses_sdk_owned_environment(monkeypatch, tmp_path):
-    captured = {}
+    captured = []
     artifact_path = tmp_path / "report.pdf"
     artifact_path.write_bytes(b"report")
+    answers = iter(
+        [
+            _Response(
+                {
+                    "upload_uid": "55555555-5555-4555-8555-555555555555",
+                    "url": "https://storage.example/report.pdf",
+                    "method": "PUT",
+                    "headers": {},
+                    "expires_at": "2026-01-01T00:15:00Z",
+                }
+            ),
+            _Response(
+                {
+                    "uid": "44444444-4444-4444-8444-444444444444",
+                    "name": "report.pdf",
+                    "bucket_name": "default_bucket",
+                    "bucket_uid": "33333333-3333-4333-8333-333333333333",
+                    "content": "https://signed.example/report.pdf",
+                    "creation_date": "2026-01-01T00:00:00Z",
+                    "organization_environment_uid": ENVIRONMENT_UID,
+                    "organization_environment_name": "Development",
+                },
+                status_code=201,
+            ),
+        ]
+    )
 
     def fake_make_request(**kwargs):
-        captured.update(kwargs)
-        return _Response(
-            {
-                "uid": "44444444-4444-4444-8444-444444444444",
-                "name": "report.pdf",
-                "bucket_name": "default_bucket",
-                "bucket_uid": "33333333-3333-4333-8333-333333333333",
-                "content": "https://signed.example/report.pdf",
-                "creation_date": "2026-01-01T00:00:00Z",
-                "organization_environment_uid": ENVIRONMENT_UID,
-                "organization_environment_name": "Development",
-            },
-            status_code=201,
-        )
+        captured.append(kwargs)
+        return next(answers)
 
     monkeypatch.setattr(models_module, "make_request", fake_make_request)
+    monkeypatch.setattr(
+        models_module.requests, "request", lambda *args, **kwargs: _Response(None)
+    )
 
     artifact = models_module.Artifact.upload_file(
         artifact_path,
         "report.pdf",
     )
 
-    assert artifact.organization_environment_uid == ENVIRONMENT_UID
-    assert captured["payload"]["json"] == {
+    context = {
         "name": "report.pdf",
         "bucket_name": "default_bucket",
         "organization_environment_uid": ENVIRONMENT_UID,
+    }
+    assert artifact.organization_environment_uid == ENVIRONMENT_UID
+    assert captured[0]["payload"]["json"] == context
+    assert captured[1]["payload"]["json"] == {
+        **context,
+        "upload_uid": "55555555-5555-4555-8555-555555555555",
     }
 
 

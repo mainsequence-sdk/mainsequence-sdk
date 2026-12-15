@@ -72,6 +72,22 @@ class NotFoundError(DoesNotExist, ApiError):
     """404 that is still catchable as DoesNotExist."""
 
 
+class ArtifactStorageUploadError(Exception):
+    """The file of an Artifact did not reach the Organization's storage.
+
+    The storage provider refused the upload, or could not be reached, so the
+    Artifact was not recorded. It is not a platform answer, so it carries no
+    platform payload: `status_code` is the storage's answer, `None` when there
+    was none, and `detail` its text. The signed address is not part of the
+    message, since it grants the upload until it expires.
+    """
+
+    def __init__(self, message: str, *, status_code: int | None = None, detail: str = ""):
+        super().__init__(message)
+        self.status_code = status_code
+        self.detail = detail
+
+
 def raise_for_response(r: Response, *, payload: Any = None) -> None:
     if r is None:
         raise ApiError("No response object", response=None, payload=payload)
