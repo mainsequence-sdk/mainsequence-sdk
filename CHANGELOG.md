@@ -4,6 +4,34 @@ All notable changes to this project should be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows versioned releases.
 
+## [9.0.52] - 2026-12-15
+
+**An Artifact's file goes straight to the Organization's storage (#288).**
+`Artifact.upload_file()` and `Artifact.get_or_create()` keep their arguments and their return
+value and now make three requests instead of sending the file to the platform:
+
+1. `POST <artifacts>/upload-address/` with `name`, `bucket_name` and
+   `organization_environment_uid` gives a short-lived signed address, its `method` and
+   `headers`, and an `upload_uid`.
+2. The file is streamed to that address with that method and exactly those headers, by a plain
+   HTTP request that carries none of the platform's credentials.
+3. `POST <artifacts>/get-or-create/` records the Artifact with `upload_uid` in JSON, where the
+   multipart field `content` was.
+
+- The SDK no longer sends the fixed `application/pdf` content type, nor any of its own: the
+  storage keeps the one the platform's headers set, or its own default, and the platform records
+  the one the storage holds.
+- A refused upload raises `PermissionDeniedError` when the address is asked for, with
+  `required_action` and `granting_policies` as before, and no file is sent.
+- New `ArtifactStorageUploadError` in `mainsequence.client.exceptions`, raised when the file
+  does not reach the storage; the Artifact is then not recorded. It is not an `ApiError` and has
+  no platform payload: `status_code` is the storage's answer, `None` when it could not be
+  reached, and `detail` its text. The signed address is not part of its message.
+
+This needs the platform release that gives upload addresses: against an earlier platform the
+address request fails, and against that release an earlier SDK's upload answers `400`. The
+Artifacts guide describes the three steps and the new error.
+
 ## [9.0.51] - 2026-12-06
 
 **The documentation no longer describes a Light User (#285).** The platform has one kind of

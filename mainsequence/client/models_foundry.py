@@ -5,6 +5,7 @@ from threading import RLock
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 from uuid import UUID
 
+import requests
 import yaml
 from cachetools import TTLCache
 from pydantic import ConfigDict, Field, SecretStr
@@ -16,9 +17,10 @@ from .base import (
     CurrentCodeRepositoryEnvironmentResourceMixin,
     LabelableObjectMixin,
 )
-from .exceptions import raise_for_response
+from .exceptions import ArtifactStorageUploadError, raise_for_response
 from .object_access import AccessManagedObjectMixin
 from .utils import (
+    DEFAULT_TIMEOUT,
     make_request,
 )
 from .value_sets import OpenValueSet
@@ -954,7 +956,7 @@ class Artifact(
         """Upload a file as an Artifact of `bucket_name`, or replace the file of one already there.
 
         It calls `get_or_create()`, with `default_bucket` when no bucket is
-        named, and raises what it raises.
+        named, so it makes the same three requests and raises what it raises.
         """
         bucket_name = bucket_name if bucket_name else "default_bucket"
         return cls.get_or_create(
@@ -972,30 +974,87 @@ class Artifact(
         is already there, its file is replaced, which needs that Artifact's
         `overwrite` action, held by `editor` and `owner`.
 
-        A failed answer raises the SDK's typed error, with the platform's
-        message and its answer as `payload`: a refused upload raises
-        `PermissionDeniedError`, whose `payload` names the `required_action`
-        and the `granting_policies`; another failure raises the matching
-        `ApiError` subclass, such as `BadRequestError` or `NotFoundError`.
+        The file does not go through the platform. The upload is three
+        requests:
+
+        1. `upload-address/` gives a short-lived signed address in the
+           Organization's storage, with the method and headers to send the
+           file with, and an `upload_uid`.
+        2. The file is streamed to that address with that method and exactly
+           those headers, without the platform's credentials. The SDK adds no
+           `Content-Type`: the storage keeps the one the headers set, or its
+           own default, and the platform records the one the storage holds.
+        3. `get-or-create/` records the Artifact with the `upload_uid`.
+
+        A failed platform answer raises the SDK's typed error, with the
+        platform's message and its answer as `payload`: a refused address or
+        upload raises `PermissionDeniedError`, whose `payload` names the
+        `required_action` and the `granting_policies`; another failure raises
+        the matching `ApiError` subclass, such as `BadRequestError` or
+        `ServerError`. A file that does not reach the storage raises
+        `ArtifactStorageUploadError`, and the Artifact is not recorded.
         """
-        url = cls.get_object_url() + "/get-or-create/"
         s = cls.build_session()
+        data = cls._with_sdk_owned_create_context(
+            "Artifact.get_or_create",
+            {
+                "name": name,
+                "bucket_name": bucket_name if bucket_name else "default_bucket",
+            },
+        )
+
+        r = make_request(
+            s=s,
+            loaders=cls.LOADERS,
+            r_type="POST",
+            url=cls.get_object_url() + "/upload-address/",
+            payload={"json": data},
+        )
+        raise_for_response(r)
+        address = r.json()
+
+        _send_to_storage(filepath, address)
+
+        r = make_request(
+            s=s,
+            loaders=cls.LOADERS,
+            r_type="POST",
+            url=cls.get_object_url() + "/get-or-create/",
+            payload={"json": {**data, "upload_uid": address["upload_uid"]}},
+        )
+        raise_for_response(r)
+
+        return cls(**r.json())
+
+
+def _send_to_storage(filepath, address: dict[str, Any]) -> None:
+    """Stream the file at `filepath` to the signed address the platform gave.
+
+    It is a plain request, not one of the SDK's authenticated session: it goes
+    to the storage provider, with the `method` and exactly the `headers` of
+    the address, and the file as the body, read as it is sent.
+    """
+    method = address["method"].upper()
+    try:
         with open(filepath, "rb") as f:
-            data = cls._with_sdk_owned_create_context(
-                "Artifact.get_or_create",
-                {
-                    "name": name,
-                    "bucket_name": bucket_name if bucket_name else "default_bucket",
-                },
+            r = requests.request(
+                method,
+                address["url"],
+                data=f,
+                headers=dict(address.get("headers") or {}),
+                timeout=DEFAULT_TIMEOUT,
+                allow_redirects=False,
             )
-            files = {"content": (str(filepath), f, "application/pdf")}
-            payload = {"json": data, "files": files}
-            r = make_request(s=s, loaders=cls.LOADERS, r_type="POST", url=url, payload=payload)
-
-            # The request payload holds the open file, so it is not attached to the error.
-            raise_for_response(r)
-
-            return cls(**r.json())
+    except requests.RequestException as e:
+        raise ArtifactStorageUploadError(
+            f"The file {filepath} did not reach storage: {type(e).__name__}",
+        ) from e
+    if not 200 <= r.status_code < 300:
+        raise ArtifactStorageUploadError(
+            f"The file {filepath} did not reach storage: {method} answered {r.status_code}",
+            status_code=r.status_code,
+            detail=r.text,
+        )
 
 
 def _norm_value(v: Any) -> Any:

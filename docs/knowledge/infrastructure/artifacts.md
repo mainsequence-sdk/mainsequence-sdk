@@ -102,11 +102,37 @@ for path in tqdm(vector_files):
 
 The SDK implementation of `upload_file()` already delegates to a `get_or_create` endpoint, so you usually do not need a separate existence check first.
 
-A failed upload raises the SDK's typed error with the platform's message. A
-refused upload raises `PermissionDeniedError`, whose `payload` names the
-`required_action` and the `granting_policies`, the policies that would allow
-it; another failure raises the matching `ApiError` subclass, such as
-`BadRequestError` or `NotFoundError`:
+### How the file travels
+
+The file does not go through the platform. It goes from your process straight
+to the Organization's own storage, and `upload_file()` (through
+`get_or_create()`) makes three requests:
+
+1. **Ask for an address.** The platform answers with a short-lived signed
+   address in the Organization's storage, the HTTP method and headers to send
+   the file with, and the id of the upload.
+2. **Send the file.** The SDK streams the file to that address with that
+   method and exactly those headers. The request goes to the storage provider,
+   not to the platform, and carries none of the platform's credentials. The
+   SDK adds no `Content-Type` of its own: the storage keeps the one the
+   platform's headers set, or its own default, and that is the content type
+   the platform records.
+3. **Record the Artifact.** The platform records the Artifact with the id of
+   the upload, and answers with the Artifact.
+
+The arguments and the returned `Artifact` are the same as before. This needs a
+platform release that gives upload addresses; an older platform has no such
+route.
+
+### When an upload fails
+
+A failed platform answer raises the SDK's typed error with the platform's
+message. A refused upload raises `PermissionDeniedError` when the address is
+asked for, before the file is sent; its `payload` names the `required_action`
+and the `granting_policies`, the policies that would allow it. Another failure
+raises the matching `ApiError` subclass, such as `BadRequestError` (for example
+an upload whose address expired before it was recorded) or `ServerError` (the
+platform could not sign the address or record the file in time):
 
 ```python
 from mainsequence.client.exceptions import PermissionDeniedError
@@ -116,6 +142,25 @@ try:
 except PermissionDeniedError as error:
     print(error.payload["required_action"], error.payload["granting_policies"])
 ```
+
+A file that does not reach the storage raises `ArtifactStorageUploadError`,
+and the Artifact is not recorded. It is the storage's answer, not the
+platform's, so it is not an `ApiError` and has no platform `payload`: its
+`status_code` is the storage's status, `None` when the storage could not be
+reached, and its `detail` is the storage's answer text. Uploading again asks
+for a new address.
+
+```python
+from mainsequence.client.exceptions import ArtifactStorageUploadError
+
+try:
+    Artifact.upload_file(filepath=str(path), name=path.name, bucket_name=BUCKET_NAME)
+except ArtifactStorageUploadError as error:
+    print(error.status_code, error.detail)
+```
+
+Each file is sent in one request; uploads in parts are not supported, so the
+largest file is the one the storage provider takes in a single request.
 
 ## If you want an explicit "skip if present" flow
 
