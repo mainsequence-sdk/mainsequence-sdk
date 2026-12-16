@@ -752,7 +752,7 @@ wheels = [
 
 [[package]]
 name = "mainsequence"
-version = "9.0.52"
+version = "9.0.53"
 source = { editable = "." }
 dependencies = [
     { name = "cachetools" },
