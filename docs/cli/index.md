@@ -589,7 +589,7 @@ branch's environment.
 - `access grant` gives a policy, by name such as `reader` or by id such as
   `code-repositories.reader`, to a person or workload identity with `--user`
   or to a team with `--team`; pass exactly one. A person needs the platform's
-  `user` product role to hold one. It needs the repository's `manage_access`
+  `builder` product role to hold one. It needs the repository's `manage_access`
   action, which `owner` holds, and every action of the policy.
   `mainsequence access policies --type code-repositories` lists the policies.
 - `access revoke` detaches a binding by the UID `access list` shows. Removing
@@ -605,7 +605,7 @@ registered branch or Environment. Every command accepts `--json` and
 repository you cannot see is reported as not found, and a refused command
 prints the platform's message and the policies that would allow it. The
 platform refuses every code repository route, these included, to a person
-without its `user` product role, and the command prints that refusal's
+without its `builder` product role, and the command prints that refusal's
 message. The CLI has no access commands for branches and Projects; use their
 access methods. See
 [Code Repositories, Branches and Projects](../knowledge/infrastructure/code_repositories.md)

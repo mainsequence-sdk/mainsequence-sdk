@@ -52,10 +52,10 @@ This applies to a person without a seat who is not an Organization Admin.
 - cannot send to teams
 - cannot send system notifications
 
-### A person with a seat, or an Organization Admin
+### A Builder, or an Organization Admin
 
-This applies to a person with a seat, and to an Organization Admin with or
-without a seat.
+This applies to a Builder (a person with a seat), and to an Organization Admin
+with or without a seat.
 
 - can send to themselves
 - can send to members of teams they belong to

@@ -158,7 +158,7 @@ class CodeRepository(
 
     The policies pass down to every branch of the repository: `reader` gives
     `reader` on each branch, and `editor` and `owner` give `editor`. They go
-    only to people with the platform's `user` product role, to workload
+    only to people with the platform's `builder` product role, to workload
     identities and to Teams. A person without that role gets
     `PermissionDeniedError` with `code` `missing_product_role` from every
     repository route, the access routes included, also when a Team they belong
@@ -495,7 +495,7 @@ class CodeRepositoryBranch(AccessManagedObjectMixin, BasePydanticModel, BaseObje
     action, which only Organization admins hold.
 
     The policies go to people, workload identities and Teams. A person without
-    the platform's `user` product role gets `PermissionDeniedError` with `code`
+    the platform's `builder` product role gets `PermissionDeniedError` with `code`
     `missing_product_role` from every branch route, the access routes included,
     also when a Team they belong to holds a policy.
 

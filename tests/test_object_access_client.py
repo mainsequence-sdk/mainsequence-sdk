@@ -1300,8 +1300,8 @@ def _missing_product_role() -> dict:
         "detail": "User is missing required product role.",
         "code": "missing_product_role",
         "operation_id": "code_repositories.code_repository.retrieve",
-        "required_product_roles": ["user"],
-        "missing_product_roles": ["user"],
+        "required_product_roles": ["builder"],
+        "missing_product_roles": ["builder"],
     }
 
 

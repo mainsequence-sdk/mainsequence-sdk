@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [9.0.53] - 2026-12-18
 
+**The product role of a seat is `builder` (#287).** The platform's paid seat is the Builder seat:
+the product role it gives is `builder`, not `user`, and a `PermissionDeniedError` with `code`
+`missing_product_role` carries `builder` in `required_product_roles`, `resolved_product_roles` and
+`missing_product_roles`. Docstrings, the Object access, Code repositories, Users and access and
+Notifications guides, the CLI reference and the `access_control_and_sharing` skill now say
+`builder` and call the seat holder a Builder; the role list names `Builder` instead of `Dev User`.
+Documentation and test fixtures only; no request, response field or CLI behaviour changes.
+
 **A deployment run's runtime billing has no `base_cost` (#291).** `DeploymentRunRuntimeBilling`
 reports one amount, `total_cost`; the platform no longer sends `base_cost`. A response that still
 carries it parses, and the field is ignored. Code that read `runtime_billing.base_cost` reads

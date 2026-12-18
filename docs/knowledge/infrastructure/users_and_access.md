@@ -292,11 +292,11 @@ Roles are the broad, organization-level classification of what kind of platform 
 For most practical workflows, the important roles are:
 
 - `Organization Admin`
-- `Dev User`
+- `Builder`
 
 A person without a seat is a member of the organization who holds no product
 role and mostly consumes outputs. There is one kind of seat: a person who holds
-it has the platform's `user` product role and can build.
+it has the platform's `builder` product role and can build.
 
 Use roles to think about broad responsibility:
 
@@ -500,7 +500,7 @@ workload identity or a team on one resource; see
   [Who can use an Artifact](artifacts.md#who-can-use-an-artifact);
 - a code repository's, a branch's and a Project's `reader`, `editor` and
   `owner`, where a repository's or a Project's policies pass down to its
-  branches, and using a repository or a branch also needs the platform's `user`
+  branches, and using a repository or a branch also needs the platform's `builder`
   product role; see
   [Code Repositories, Branches and Projects](code_repositories.md);
 - an Agent's `viewer`, `user`, `operator`, `editor` and `owner`; see

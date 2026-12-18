@@ -1247,7 +1247,7 @@ class User(_CallerDirectoryReadMixin, UserApiBaseObjectOrm, BasePydanticModel):
         None,
         title="Active Plan Type",
         description="Name of the active subscription or access plan.",
-        examples=["enterprise"],
+        examples=["builder"],
     )
 
     date_joined: datetime.datetime | None = Field(
