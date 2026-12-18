@@ -4,6 +4,13 @@ All notable changes to this project should be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows versioned releases.
 
+## [9.0.53] - 2026-12-18
+
+**A deployment run's runtime billing has no `base_cost` (#291).** `DeploymentRunRuntimeBilling`
+reports one amount, `total_cost`; the platform no longer sends `base_cost`. A response that still
+carries it parses, and the field is ignored. Code that read `runtime_billing.base_cost` reads
+`runtime_billing.total_cost`.
+
 ## [9.0.52] - 2026-12-15
 
 **An Artifact's file goes straight to the Organization's storage (#288).**
