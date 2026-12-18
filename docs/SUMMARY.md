@@ -18,6 +18,7 @@
         - [Labels](knowledge/infrastructure/labels.md)
         - [Scheduling Jobs](knowledge/infrastructure/scheduling_jobs.md)
         - [GitHub Issues](knowledge/infrastructure/github_issues.md)
+        - [Tickets](knowledge/infrastructure/tickets.md)
         - [Owner-Scoped Runtime Observability](knowledge/infrastructure/owner_observability.md)
         - [Artifacts](knowledge/infrastructure/artifacts.md)
         - [Constants and Secrets](knowledge/infrastructure/constants_and_secrets.md)
