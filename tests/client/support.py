@@ -276,13 +276,11 @@ def _deployment_run_runtime_billing_payload(
     *,
     pricing_state: str = "priced",
     total_cost: str | None = "0.000000",
-    base_cost: str | None = "0.000000",
     is_complete: bool = True,
 ) -> dict:
     return {
         "scope": "knative_runtime",
         "total_cost": total_cost,
-        "base_cost": base_cost,
         "currency": "USD",
         "pricing_state": pricing_state,
         "priced_rows": 3 if pricing_state == "priced" else 0,
@@ -317,7 +315,6 @@ def _deployment_run_cost_projections(
         "runtime_billing": _deployment_run_runtime_billing_payload(
             pricing_state=pricing_state,
             total_cost=total_cost,
-            base_cost=total_cost,
             is_complete=is_complete,
         ),
         "cost_summary": _deployment_run_cost_summary_payload(

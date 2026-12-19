@@ -113,7 +113,7 @@ project = OrganizationProject(uid=project_uid)
 project.attach_policy("reader", principal_type="user", principal_uid=user_uid)
 ```
 
-Using a repository or a branch needs the platform's `user` product role: a
+Using a repository or a branch needs the platform's `builder` product role: a
 person without it gets `PermissionDeniedError` with `code`
 `missing_product_role` from every route of either, the access methods
 included, also when a Team they belong to holds a policy. A repository's
@@ -363,7 +363,7 @@ Fields the release does not declare are dropped.
   `organization-teams.member`, and `sharing_managed_by_owner` a policy on a
   release that backs an Agent, which follows the Agent's policies.
 - A code repository or a branch refuses a person without the platform's
-  `user` product role with `PermissionDeniedError` too, whose `payload` has
+  `builder` product role with `PermissionDeniedError` too, whose `payload` has
   `code` `missing_product_role` and no `granting_policies`: no policy gives
   that role.
 - An object you cannot read raises `NotFoundError`.

@@ -1691,7 +1691,6 @@ class DeploymentRunBilling(BasePydanticModel):
 class DeploymentRunRuntimeBilling(BasePydanticModel):
     scope: Literal["knative_runtime"]
     total_cost: Decimal | None = Field(max_digits=18, decimal_places=6)
-    base_cost: Decimal | None = Field(max_digits=18, decimal_places=6)
     currency: str = Field(min_length=1)
     pricing_state: DeploymentRunPricingState
     priced_rows: int = Field(ge=0)

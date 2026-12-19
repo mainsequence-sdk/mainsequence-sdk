@@ -4,6 +4,43 @@ All notable changes to this project should be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows versioned releases.
 
+## [9.0.53] - 2026-12-18
+
+**Tickets.** New `Ticket` in `mainsequence.client` for the platform's tickets: a problem written
+down in an Organization Environment, for the Organization itself or for Main Sequence support.
+
+- `Ticket.create()`, `Ticket.list_tickets()`, `Ticket.get_by_uid()`, `ticket.update()` and
+  `ticket.escalate()` call `/api/v1/tickets/`. A Job run or an Agent opens its ticket in its own
+  Environment without naming it.
+- `ticket.add_comment()` and `ticket.list_comments()` read and write comments with a `visibility`
+  of `everyone`, `customer` or `support`, and each comment's `side`.
+- `ticket.attach()`, `ticket.list_attachments()` and `ticket.detach()` point a ticket at a
+  deployment run, resource release, job run, Job, Agent, Agent session, GitHub issue or Artifact,
+  with an optional log window of at most seven days. An attachment whose record the reader cannot
+  open shows its type alone.
+- `ticket.upload_file()`, `ticket.list_files()` and `ticket.file_download_url()` handle a ticket's
+  files, uploaded straight to the Organization's storage in three requests as for an Artifact; a
+  failed upload raises `ArtifactStorageUploadError`.
+- New models `TicketPage`, `TicketComment`, `TicketAttachment` and `TicketFile`, and the value
+  sets `TicketState`, `TicketAddressee`, `TicketCommentVisibility`, `TicketCommentSide` and
+  `TicketRecordType`. Response values are open sets: a new value parses.
+
+This needs the platform release that serves tickets; against an earlier platform the ticket routes
+answer `404`. The Tickets guide describes them.
+
+**The product role of a seat is `builder` (#287).** The platform's paid seat is the Builder seat:
+the product role it gives is `builder`, not `user`, and a `PermissionDeniedError` with `code`
+`missing_product_role` carries `builder` in `required_product_roles`, `resolved_product_roles` and
+`missing_product_roles`. Docstrings, the Object access, Code repositories, Users and access and
+Notifications guides, the CLI reference and the `access_control_and_sharing` skill now say
+`builder` and call the seat holder a Builder; the role list names `Builder` instead of `Dev User`.
+Documentation and test fixtures only; no request, response field or CLI behaviour changes.
+
+**A deployment run's runtime billing has no `base_cost` (#291).** `DeploymentRunRuntimeBilling`
+reports one amount, `total_cost`; the platform no longer sends `base_cost`. A response that still
+carries it parses, and the field is ignored. Code that read `runtime_billing.base_cost` reads
+`runtime_billing.total_cost`.
+
 ## [9.0.52] - 2026-12-15
 
 **An Artifact's file goes straight to the Organization's storage (#288).**

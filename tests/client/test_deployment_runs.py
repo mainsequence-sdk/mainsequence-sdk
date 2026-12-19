@@ -79,21 +79,26 @@ def test_deployment_run_runtime_billing_parses_every_backend_pricing_state(
     pricing_state,
 ):
     total_cost = "1.250000" if pricing_state in {"priced", "partial"} else None
-    base_cost = "0.750000" if total_cost is not None else None
 
     billing = models_helpers_mod.DeploymentRunRuntimeBilling.model_validate(
         _deployment_run_runtime_billing_payload(
             pricing_state=pricing_state,
             total_cost=total_cost,
-            base_cost=base_cost,
             is_complete=pricing_state == "priced",
         )
     )
 
     assert billing.pricing_state == pricing_state
     assert billing.total_cost == (Decimal(total_cost) if total_cost is not None else None)
-    assert billing.base_cost == (Decimal(base_cost) if base_cost is not None else None)
     assert billing.is_complete is (pricing_state == "priced")
+
+
+def test_deployment_run_runtime_billing_ignores_a_base_cost_it_no_longer_declares():
+    billing = models_helpers_mod.DeploymentRunRuntimeBilling.model_validate(
+        _deployment_run_runtime_billing_payload() | {"base_cost": "0.000000"}
+    )
+
+    assert "base_cost" not in billing.model_dump()
 
 
 @pytest.mark.parametrize("total_cost", ["2.000000", None])
@@ -118,7 +123,6 @@ def test_deployment_run_cost_summary_parses_nullable_decimal(total_cost):
             (
                 "scope",
                 "total_cost",
-                "base_cost",
                 "currency",
                 "pricing_state",
                 "priced_rows",
@@ -250,7 +254,7 @@ def test_deployment_run_collection_and_detail_use_unified_resource_release_contr
     assert runs[0].billing.pricing_state == "priced"
     assert detail.billing.components.image_registry_storage == Decimal("0.000000")
     assert runs[0].runtime_billing.is_complete is True
-    assert detail.runtime_billing.base_cost == Decimal("0.000000")
+    assert detail.runtime_billing.total_cost == Decimal("0.000000")
     assert runs[0].cost_summary.total_cost == Decimal("0.000000")
     assert detail.cost_summary.currency == "USD"
     assert captured[0]["payload"] == {
@@ -319,7 +323,7 @@ def test_unified_deployment_run_models_and_filters(monkeypatch):
     assert run.billing.pricing_state == "pending"
     assert run.billing.total_cost is None
     assert run.runtime_billing.pricing_state == "pending"
-    assert run.runtime_billing.base_cost is None
+    assert run.runtime_billing.total_cost is None
     assert run.cost_summary.total_cost is None
     assert run.cost_summary.is_complete is False
     assert normalized == {

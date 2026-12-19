@@ -342,7 +342,7 @@ class AccessManagedObjectMixin(DetailActionObjectMixin):
     A refused request raises `PermissionDeniedError`. Its `payload` is the
     platform's answer, with `code` `missing_action`, `required_action` and
     `granting_policies`, the policies that would allow it. Code repositories
-    and their branches also refuse a person without the platform's `user`
+    and their branches also refuse a person without the platform's `builder`
     product role, with `code` `missing_product_role` and no policies. A change
     the platform does not accept raises `BadRequestError`, whose `payload`
     names the reason in `code`, for example `invalid_principal_uids` for

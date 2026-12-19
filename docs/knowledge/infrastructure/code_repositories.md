@@ -41,7 +41,7 @@ them as `computed` rows with `source` `inherited` that name the branch. Neither
 can be attached, and both apply only while the person works in the branch's
 Environment.
 
-The policies go only to people with the platform's `user` product role, to
+The policies go only to people with the platform's `builder` product role, to
 workload identities and to Teams; a person without a seat does not have that
 role. Using a repository needs the role too: a person without it gets
 `PermissionDeniedError` with `code` `missing_product_role` from every
@@ -103,7 +103,7 @@ also needs the repository's `delete` action, which only Organization admins
 hold.
 
 The policies go to people, workload identities and Teams. A person without the
-platform's `user` product role gets `PermissionDeniedError` with `code`
+platform's `builder` product role gets `PermissionDeniedError` with `code`
 `missing_product_role` from every branch route, the access routes included,
 also when a Team they belong to holds a policy. A repository workflow file's
 `access.branch` and `access.branches` entries give the declaring workload the
