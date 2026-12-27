@@ -369,7 +369,7 @@ Skills are served only behind the same authenticated `/mcp` as tools. Every call
 
 ## Platform and SDK responsibilities
 
-Django authenticates and signs. The gateway forwards the proof. The application's SDK integration verifies it using deployment-owned trust configuration. PodDeploymentOrchestrator validates that the integration is installed and serves the app without importing or depending on the SDK.
+The platform backend authenticates and signs. The platform gateway forwards the proof. The application's SDK integration verifies it using deployment-owned trust configuration. The platform launcher validates that the integration is installed and serves the app without importing or depending on the SDK.
 
 The existing `request.state.user` and `request.state.user_uid` fields are compatibility projections of the same identity. New code uses the getter. There is one resolver and no UID-header fallback for hosted HTTP.
 
@@ -468,6 +468,6 @@ OPTIONS receives an anonymous context. A CORS preflight from an allowed origin i
 
 ## Migration
 
-Existing application factories must add the installer before adopting the corresponding launcher. Replace direct verifier calls, private ContextVar manipulation, or caller lookups through process authentication with `User.get_logged_user()`. The launcher rejects missing/mismatched integration at startup. Keep Django signing, key discovery and gateway forwarding available before deploying proof-required applications.
+Existing application factories must add the installer before adopting the corresponding launcher. Replace direct verifier calls, private ContextVar manipulation, or caller lookups through process authentication with `User.get_logged_user()`. The launcher rejects missing/mismatched integration at startup. Keep the platform backend's signing and key discovery and the platform gateway's forwarding available before deploying proof-required applications.
 
 The identity answers who called. Application resource policy stays in the application. See [server verification](../server/caller_assertions.md) and [ADR-0036](../../adr/0036-request-scoped-logged-user.md).

@@ -33,6 +33,13 @@ WebSocket check apply to those origins. The four WebSocket server limits are opt
 group; setting only some of them raises. An application the platform launcher still
 wraps keeps working; its requests are logged once by the launcher and once by the runtime layers.
 
+**Documentation.** ADR 0036 and the FastAPI guide name the platform's parts by what they do, the
+platform backend, the platform gateway and the platform launcher, instead of naming repositories
+that are not public (#297). `mainsequence.cli.docker_utils` no longer carries the helpers that
+resolved a default base image or a shorthand base-image name, scaffolded a Dockerfile, or listed
+registry tags: no command ever reached them, and they could not work outside the organization,
+because the registry refuses anonymous access. `code-repository build-docker-env` is unchanged.
+
 ## [9.0.53] - 2026-12-18
 
 **Tickets.** New `Ticket` in `mainsequence.client` for the platform's tickets: a problem written
