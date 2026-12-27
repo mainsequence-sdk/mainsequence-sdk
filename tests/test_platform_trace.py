@@ -1,6 +1,6 @@
 """The SDK's hops in a platform trace (ADR 0042).
 
-A release request's span is the one the platform's launcher names; each call
+A release request's span is the one the runtime layers name (ADR 0043); each call
 the SDK makes to the platform is a child span, written as one log event, and so
 is a call a library sends itself through ``dependency_call``; log lines carry
 the ids at the top level; the carrier goes only to the platform.
@@ -119,7 +119,16 @@ def _app(handler):
 # 2. The current span is the hop's own span
 
 
-def test_a_release_request_s_span_is_the_one_the_launcher_names(monkeypatch, platform, events):
+@pytest.mark.parametrize("wrapped_by_the_launcher", [False, True])
+def test_a_release_request_s_span_is_the_one_its_request_log_line_names(
+    monkeypatch, platform, events, runtime_log, wrapped_by_the_launcher
+):
+    """The runtime layers that install_request_identity adds name the span (ADR 0043).
+
+    A platform launcher that still wraps the application names a span of its
+    own first; the runtime layers, inside it, name the request's span again
+    and theirs is the one the SDK's calls are children of.
+    """
     monkeypatch.setattr(
         "mainsequence.server.fastapi._local_user",
         lambda *args: type("Caller", (), {"uid": UID})(),
@@ -138,7 +147,9 @@ def test_a_release_request_s_span_is_the_one_the_launcher_names(monkeypatch, pla
             )
             return {"ids": ids, "recording": trace.get_current_span().is_recording()}
 
-        app = _launcher(_app(handler), trace_id=TRACE_ID, span_id=LAUNCHER_SPAN)
+        app = _app(handler)
+        if wrapped_by_the_launcher:
+            app = _launcher(app, trace_id=TRACE_ID, span_id=LAUNCHER_SPAN)
         with TestClient(app) as client:
             answer = client.get(
                 "/work",
@@ -149,11 +160,15 @@ def test_a_release_request_s_span_is_the_one_the_launcher_names(monkeypatch, pla
                 },
             ).json()
 
-    assert answer == {"ids": [TRACE_ID, LAUNCHER_SPAN], "recording": False}
+    [request_line] = [line for line in runtime_log if line["event"] == "http.request.completed"]
+    request_span = request_line["span_id"]
+    assert (request_line["trace_id"], request_line["parent_span_id"]) == (TRACE_ID, CALLER_SPAN)
+    assert request_span not in {LAUNCHER_SPAN, CALLER_SPAN}
+    assert answer == {"ids": [TRACE_ID, request_span], "recording": False}
     # The call is a child of the release's span, not of its caller's.
     _, trace_id, span_id, flags = seen[0]["traceparent"].split("-")
     assert (trace_id, flags) == (TRACE_ID, "01")
-    assert span_id not in {LAUNCHER_SPAN, CALLER_SPAN}
+    assert span_id not in {request_span, LAUNCHER_SPAN, CALLER_SPAN}
     # Baggage is ADR 0040's, unchanged.
     assert seen[0]["baggage"] == "mainsequence.advisor.person=p-1"
     [(_, event, fields)] = [line for line in events.lines if line[1].startswith("dependency.")]
@@ -161,7 +176,7 @@ def test_a_release_request_s_span_is_the_one_the_launcher_names(monkeypatch, pla
     assert (fields["trace_id"], fields["span_id"], fields["parent_span_id"]) == (
         TRACE_ID,
         span_id,
-        LAUNCHER_SPAN,
+        request_span,
     )
 
 

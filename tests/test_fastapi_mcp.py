@@ -19,6 +19,7 @@ import tests.test_fastapi_request_identity as identity_tests
 from mainsequence.client import RequestIdentityError, User
 from mainsequence.server.caller_assertions import ASSERTION_HEADER
 from mainsequence.server.fastapi import install_mcp, install_request_identity
+from tests._support import platform_runtime_settings
 
 USER, OTHER, ISSUER = identity_tests.USER, identity_tests.OTHER, identity_tests.ISSUER
 clean_environment = identity_tests.clean_environment
@@ -466,9 +467,11 @@ def test_a_tool_call_leaves_no_identity_behind(signed, ending):
 def test_endpoint_declines_streams_sessions_and_foreign_origins(signed, monkeypatch):
     token, _, _ = signed
     monkeypatch.setenv("FASTAPI_PUBLIC_BASE_URL", "https://prices.example.test/")
-    monkeypatch.setenv(
-        "FASTAPI_CORS_ALLOW_ORIGINS", "https://app.example.test, https://*.tenant.example.test"
-    )
+    # A hosted application gets all of the platform's runtime settings (ADR 0043).
+    for name, value in platform_runtime_settings(
+        "https://app.example.test, https://*.tenant.example.test"
+    ).items():
+        monkeypatch.setenv(name, value)
     app = FastAPI()
     install_request_identity(app)
     install_mcp(app, _fake_mcp, lifespan=_no_lifespan)

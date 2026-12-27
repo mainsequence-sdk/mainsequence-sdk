@@ -125,6 +125,60 @@ The platform checks access on every call and limits requester-bound work to at m
 
 SDK releases up to 9.0.17 reject the requester claim the platform now signs, with its `is_organization_admin`, so requester-bound calls to an application on such a release fail with 401 while its other calls are unchanged. This release rejects the earlier two-field requester and any assertion without the caller's `is_organization_admin`; it also rejects a caller or requester that lists `team_uids`, which the platform no longer signs. Which applications may act for their requester, and what that access covers, is described in [Applications that act for their requester](../infrastructure/users_and_access.md#applications-that-act-for-their-requester). See [ADR-0036](../../adr/0036-request-scoped-logged-user.md#requester-bound-calls).
 
+## Runtime layers
+
+The same `install_request_identity(app)` line also puts the platform's runtime
+layers around the whole application. They come from the public
+[`mainsequence-runtime`](https://pypi.org/project/mainsequence-runtime/)
+library, which the SDK installs with it. Outermost first:
+
+1. **Deployment health.** `GET /ms-health-deployment` answers `200` with
+   `{"status": "ready"}` once the application's startup has completed, and
+   `503` with `{"status": "not_ready"}` before that or after it stops. The
+   platform asks this path whether the deployment is ready. It is answered
+   before the caller check and before any middleware of the application, and
+   the application must not declare it.
+2. **Request log.** Every HTTP request writes one line to standard output
+   (`http.request.completed`, `http.request.cancelled` or
+   `http.request.failed`), every WebSocket connection one
+   (`websocket.connection.completed`), and the application's start and stop
+   write lifecycle lines (`runtime.started`, `runtime.ready`,
+   `runtime.shutdown`). A request's line carries the request id from `X-Request-ID`, or a new
+   one, the trace ids, and the caller the SDK verified; it never carries the
+   assertion, tokens or cookies.
+3. **CORS.** A browser request from an origin the platform allows gets the
+   CORS headers, preflight included. A request from any other origin does not.
+4. **WebSocket check.** A handshake whose `Origin` the platform does not allow,
+   or that carries a subprotocol the platform reserves, is refused with `403`
+   before it reaches the application. A client that sends no `Origin` is let
+   through.
+
+They stay outside every middleware the application adds, before or after the
+call: a host check, an authentication middleware or an error handler cannot
+block the health answer, hide a request from the log, or answer without CORS
+headers.
+
+The allowed origins and the WebSocket settings come from six variables the
+platform sets on every deployment: `FASTAPI_CORS_ALLOW_ORIGINS`,
+`FASTAPI_WEBSOCKET_PING_INTERVAL_SECONDS`,
+`FASTAPI_WEBSOCKET_PING_TIMEOUT_SECONDS`, `FASTAPI_WEBSOCKET_MAX_MESSAGE_BYTES`,
+`FASTAPI_WEBSOCKET_PER_MESSAGE_DEFLATE` and
+`FASTAPI_WEBSOCKET_AUTH_SUBPROTOCOL_PREFIX`. In a deployment a missing or
+invalid one makes `install_request_identity` raise, and the application does
+not start.
+
+On a developer's computer none of them is required. With none set, the CORS
+headers and the WebSocket check are left out, and the health answer and the
+request log stay. Setting only `FASTAPI_CORS_ALLOW_ORIGINS`, for example to
+try a browser client (see [Local development](#local-development)), adds the
+CORS headers and the WebSocket check for those origins; the reserved
+subprotocol prefix is then the platform's own. The four WebSocket server
+limits are optional there, but only together: setting some of them and not
+the others makes the call raise.
+
+Nothing changes in the application's code. See
+[ADR 0043](../../adr/0043-runtime-layers-through-install-request-identity.md).
+
 ## Caller context
 
 A caller can send its own context with a request, in the W3C `baggage` header:
@@ -134,9 +188,10 @@ call is for. [Caller context](../server/caller_context.md) describes the keys,
 the trust rule and the limits.
 
 `install_request_identity` makes each request's `baggage` the OpenTelemetry
-context of that request, and the request's own span, as the platform's launcher
-names it, the current span; without one, the request's `traceparent` is its
-parent (see [Traces](../server/caller_context.md#traces)). Read the context
+context of that request, and the request's own span, as the
+[runtime layers](#runtime-layers) name it on the request's log line, the
+current span; that span is a child of the request's `traceparent` when it has
+one (see [Traces](../server/caller_context.md#traces)). Read the context
 with OpenTelemetry's API, after checking the caller:
 
 ```python
@@ -409,7 +464,7 @@ not: run the work with `contextvars.copy_context().run(...)` there, or it reads
 
 Exact public method/path pairs require the backend-owned `FASTAPI_PUBLIC_INGRESS` declaration and the gateway's matching admission marker. Anonymous requests have no logged user, and credential/identity headers are stripped. Unlisted routes and methods require authentication. Applications still validate provider callback state or webhook signatures.
 
-OPTIONS receives an anonymous context. Platform health is handled by the launcher's external health wrapper. WebSockets preserve the existing gateway ticket/header contract, use the same getter while the connection is active, and reset identity on disconnect; HTTP caller assertions do not replace their transport contract.
+OPTIONS receives an anonymous context. A CORS preflight from an allowed origin is answered by the [runtime layers](#runtime-layers) before it reaches the application. The platform's health path is answered by the runtime layers too, before the caller check. WebSockets preserve the existing gateway ticket/header contract, use the same getter while the connection is active, and reset identity on disconnect; HTTP caller assertions do not replace their transport contract.
 
 ## Migration
 
