@@ -4,6 +4,44 @@ All notable changes to this project should be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows versioned releases.
 
+## [9.0.54] - 2026-12-27
+
+**`install_request_identity(app)` also installs the platform's runtime layers (ADR 0043).** The
+platform launcher that wrapped every FastAPI application from the outside is being removed, and
+the line clients already write takes over what it added, through the new run-time dependency
+`mainsequence-runtime>=0.1.0`:
+
+- `GET /ms-health-deployment` answers `200` with `{"status": "ready"}` once the application has
+  started, and `503` before that or after it stops, before the caller check and before any
+  middleware of the application.
+- A browser request from an origin in `FASTAPI_CORS_ALLOW_ORIGINS` gets the CORS headers, and a
+  request from another origin does not.
+- A WebSocket handshake from an origin that is not allowed, or with a subprotocol the platform
+  reserves, is refused with `403`.
+- Every request writes one request-log line to standard output, with the verified caller, and
+  names the request's span, which the SDK's calls are children of.
+
+The layers stay outside every middleware the application adds, before or after the call. The
+application's code does not change, and the call's arguments, the identity middleware, the
+`app.state.mainsequence_request_identity` declaration and the existing errors are unchanged.
+
+The layers read two settings, `FASTAPI_CORS_ALLOW_ORIGINS` and
+`FASTAPI_WEBSOCKET_AUTH_SUBPROTOCOL_PREFIX`. Neither is required, in a deployment or on a
+developer's computer; one that is set and invalid makes `install_request_identity` raise. The
+CORS headers are added when the origin list is not empty. The WebSocket check runs when the list
+is not empty or the application is deployed, so a deployed application without an origin list
+refuses every browser WebSocket. With nothing set on a developer's computer, both are left out and
+the health answer and the request log stay. The server's own limits (WebSocket ping, largest
+message) are not read by the SDK. An application the platform launcher still
+wraps keeps working; its requests are logged once by the launcher and once by the runtime layers.
+
+**Documentation.** ADR 0036 and the FastAPI guide name the platform's parts by what they do, the
+platform backend, the platform gateway and the platform launcher, instead of naming repositories
+that are not public (#297). `mainsequence.cli.docker_utils` no longer carries the helpers that
+resolved a default base image or a shorthand base-image name, scaffolded a Dockerfile, or listed
+registry tags: no command ever reached them, and they could not work outside the organization,
+because the registry refuses anonymous access. `code-repository build-docker-env` is unchanged.
+
 ## [9.0.53] - 2026-12-18
 
 **Tickets.** New `Ticket` in `mainsequence.client` for the platform's tickets: a problem written

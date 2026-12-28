@@ -43,3 +43,11 @@ def jwt_with_expiry(expiry: int | None) -> str:
     claims = {} if expiry is None else {"exp": expiry}
     body = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
     return f"e30.{body}.signature"
+
+
+def platform_runtime_settings(cors_allow_origins: str = "") -> dict[str, str]:
+    """The CORS and WebSocket settings the runtime layers read in a hosted application."""
+    return {
+        "FASTAPI_CORS_ALLOW_ORIGINS": cors_allow_origins,
+        "FASTAPI_WEBSOCKET_AUTH_SUBPROTOCOL_PREFIX": "mainsequence.ws-ticket.",
+    }

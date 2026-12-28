@@ -150,7 +150,7 @@ _SPAN_ID = re.compile(r"[0-9a-f]{16}")
 
 
 def _launcher_span(state, inbound):
-    """The request's own span, as the platform's launcher names it in ``scope["state"]``.
+    """The request's own span, as the runtime layers name it in ``scope["state"]`` (ADR 0043).
 
     ``None`` unless ``trace_id`` and ``span_id`` are valid W3C ids. The inbound
     span's flags and ``tracestate`` are kept when it is in the same trace.
@@ -180,8 +180,8 @@ def _request_context(carrier, *, with_baggage, state=None):
 
     Its baggage is exactly the request's ``baggage`` header, or none without
     ``with_baggage``: never the process's or another request's. Its current
-    span is the request's own span that the platform's launcher put in
-    ``state`` (ADR 0042), as a non-recording span. Without that, its trace
+    span is the request's own span that the runtime layers put in
+    ``state`` (ADR 0042, ADR 0043), as a non-recording span. Without that, its trace
     parent is the request's ``traceparent``. A span that instrumentation
     already records for the request wins over both.
     """

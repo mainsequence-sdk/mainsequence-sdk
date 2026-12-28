@@ -15,6 +15,7 @@ from uuid import UUID
 
 import psutil
 import requests
+from mainsequence_runtime import install_runtime_layers
 from opentelemetry import context as otel_context
 
 from mainsequence._local_callers import LocalCallerCache
@@ -342,8 +343,8 @@ class _RequestIdentityMiddleware:
                 return
             # The caller context arrives next to the caller verified above, and
             # only with one: a public or preflight request has no baggage (ADR 0040).
-            # The current span is the request's own, as the platform's launcher
-            # names it in the scope's state (ADR 0042).
+            # The current span is the request's own, as the runtime layers name
+            # it in the scope's state (ADR 0042, ADR 0043).
             context_token = otel_context.attach(
                 _request_context(_trace_carrier(scope), with_baggage=caller_verified, state=state)
             )
@@ -372,11 +373,38 @@ class _RequestIdentityMiddleware:
 
 
 def install_request_identity(app, *, team_membership_cache_seconds=0, local_caller_cache_seconds=0):
-    """Install once at application creation.
+    """Install once at application creation, right after ``app = FastAPI()``.
 
-    Handlers use User.get_logged_user() for the caller and, on a
-    requester-bound call, User.get_requester() for the person it works for.
-    ``in_teams()`` on either asks the platform about team membership.
+    This one line does two things (ADR 0043).
+
+    It checks who calls every request and WebSocket connection. Handlers use
+    User.get_logged_user() for the caller and, on a requester-bound call,
+    User.get_requester() for the person it works for. ``in_teams()`` on
+    either asks the platform about team membership.
+
+    It also puts the platform's runtime layers around the whole application,
+    outside every middleware the application adds, before or after this call:
+
+    - ``GET /ms-health-deployment`` answers ``200`` with
+      ``{"status": "ready"}`` once the application has started, and ``503``
+      before that or after it stops. The platform asks this path whether the
+      deployment is ready. The application must not declare it.
+    - A browser request from an origin the platform allows gets the CORS
+      headers; a request from any other origin does not.
+    - A WebSocket handshake from an origin the platform does not allow, or one
+      carrying a subprotocol the platform reserves, is refused.
+    - Every request writes one request-log line to standard output.
+
+    The allowed origins and the WebSocket settings come from the environment
+    the platform gives the application. On a developer's computer none of
+    them is required: with none set, the CORS headers and the WebSocket check
+    are left out and the health answer and the request log stay; setting only
+    ``FASTAPI_CORS_ALLOW_ORIGINS`` adds them for those origins.
+
+    Raise ``RuntimeError`` when request identity is already installed, when the
+    application has already started serving, when the application declares
+    ``/ms-health-deployment`` itself, or when the platform's settings are
+    missing or invalid; raise ``ValueError`` for an invalid cache lifetime.
 
     ``team_membership_cache_seconds`` is how long a membership answer may be
     reused across requests in this process. ``0``, the default, reuses an
@@ -406,6 +434,11 @@ def install_request_identity(app, *, team_membership_cache_seconds=0, local_call
     mode = _mode()
     public_ingress = _public_routes()
     verifier = CallerAssertionVerifier.from_environment() if mode == "assertion" else None
+    # After every check above, so their errors stay what they were, and before
+    # anything is added, so a refused install leaves the application untouched.
+    # The layers wrap the stack only when it is built; the call order does not
+    # change where they sit.
+    install_runtime_layers(app)
     app.add_middleware(
         _RequestIdentityMiddleware,
         mode=mode,

@@ -47,3 +47,5 @@ ownership boundary is recorded in [ADR 0034](0034-extract-metatables-python-pack
 - [ADR 0041: Cold-start-aware calls between releases](0041-cold-start-aware-release-calls.md)
 
 - [ADR 0042: The SDK's hops in a platform trace](0042-the-sdks-hops-in-a-platform-trace.md)
+
+- [ADR 0043: The SDK's line takes over the platform launcher's runtime layers](0043-runtime-layers-through-install-request-identity.md)

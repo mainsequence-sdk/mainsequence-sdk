@@ -125,6 +125,64 @@ The platform checks access on every call and limits requester-bound work to at m
 
 SDK releases up to 9.0.17 reject the requester claim the platform now signs, with its `is_organization_admin`, so requester-bound calls to an application on such a release fail with 401 while its other calls are unchanged. This release rejects the earlier two-field requester and any assertion without the caller's `is_organization_admin`; it also rejects a caller or requester that lists `team_uids`, which the platform no longer signs. Which applications may act for their requester, and what that access covers, is described in [Applications that act for their requester](../infrastructure/users_and_access.md#applications-that-act-for-their-requester). See [ADR-0036](../../adr/0036-request-scoped-logged-user.md#requester-bound-calls).
 
+## Runtime layers
+
+The same `install_request_identity(app)` line also puts the platform's runtime
+layers around the whole application. They come from the public
+[`mainsequence-runtime`](https://pypi.org/project/mainsequence-runtime/)
+library, which the SDK installs with it. Outermost first:
+
+1. **Deployment health.** `GET /ms-health-deployment` answers `200` with
+   `{"status": "ready"}` once the application's startup has completed, and
+   `503` with `{"status": "not_ready"}` before that or after it stops. The
+   platform asks this path whether the deployment is ready. It is answered
+   before the caller check and before any middleware of the application, and
+   the application must not declare it.
+2. **Request log.** Every HTTP request writes one line to standard output
+   (`http.request.completed`, `http.request.cancelled` or
+   `http.request.failed`), every WebSocket connection one
+   (`websocket.connection.completed`), and the application's start and stop
+   write lifecycle lines (`runtime.started`, `runtime.ready`,
+   `runtime.shutdown`). A request's line carries the request id from `X-Request-ID`, or a new
+   one, the trace ids, and the caller the SDK verified; it never carries the
+   assertion, tokens or cookies.
+3. **CORS.** A browser request from an origin the platform allows gets the
+   CORS headers, preflight included. A request from any other origin does not.
+4. **WebSocket check.** A handshake whose `Origin` the platform does not allow,
+   or that carries a subprotocol the platform reserves, is refused with `403`
+   before it reaches the application. A client that sends no `Origin` is let
+   through.
+
+They stay outside every middleware the application adds, before or after the
+call: a host check, an authentication middleware or an error handler cannot
+block the health answer, hide a request from the log, or answer without CORS
+headers.
+
+The allowed origins and the reserved WebSocket subprotocol prefix come from
+two variables the platform sets on every deployment:
+`FASTAPI_CORS_ALLOW_ORIGINS` and `FASTAPI_WEBSOCKET_AUTH_SUBPROTOCOL_PREFIX`.
+Neither is required. One that is set and invalid makes
+`install_request_identity` raise, and the application does not start.
+
+- The CORS headers are added when the origin list is not empty.
+- The WebSocket check runs when the origin list is not empty, or when the
+  application is deployed. A deployed application without an origin list
+  refuses every WebSocket a browser opens.
+- On a developer's computer with nothing set, both are left out, and the
+  health answer and the request log stay. Setting
+  `FASTAPI_CORS_ALLOW_ORIGINS`, for example to try a browser client (see
+  [Local development](#local-development)), adds the CORS headers and the
+  WebSocket check for those origins.
+
+An application built with only the deployment's identity variables set, as in
+its own tests, installs and serves.
+
+The limits of the server that runs the application (WebSocket ping, largest
+message) are the server's own settings. The SDK does not read them.
+
+Nothing changes in the application's code. See
+[ADR 0043](../../adr/0043-runtime-layers-through-install-request-identity.md).
+
 ## Caller context
 
 A caller can send its own context with a request, in the W3C `baggage` header:
@@ -134,9 +192,10 @@ call is for. [Caller context](../server/caller_context.md) describes the keys,
 the trust rule and the limits.
 
 `install_request_identity` makes each request's `baggage` the OpenTelemetry
-context of that request, and the request's own span, as the platform's launcher
-names it, the current span; without one, the request's `traceparent` is its
-parent (see [Traces](../server/caller_context.md#traces)). Read the context
+context of that request, and the request's own span, as the
+[runtime layers](#runtime-layers) name it on the request's log line, the
+current span; that span is a child of the request's `traceparent` when it has
+one (see [Traces](../server/caller_context.md#traces)). Read the context
 with OpenTelemetry's API, after checking the caller:
 
 ```python
@@ -314,7 +373,7 @@ Skills are served only behind the same authenticated `/mcp` as tools. Every call
 
 ## Platform and SDK responsibilities
 
-Django authenticates and signs. The gateway forwards the proof. The application's SDK integration verifies it using deployment-owned trust configuration. PodDeploymentOrchestrator validates that the integration is installed and serves the app without importing or depending on the SDK.
+The platform backend authenticates and signs. The platform gateway forwards the proof. The application's SDK integration verifies it using deployment-owned trust configuration. The platform launcher validates that the integration is installed and serves the app without importing or depending on the SDK.
 
 The existing `request.state.user` and `request.state.user_uid` fields are compatibility projections of the same identity. New code uses the getter. There is one resolver and no UID-header fallback for hosted HTTP.
 
@@ -409,10 +468,10 @@ not: run the work with `contextvars.copy_context().run(...)` there, or it reads
 
 Exact public method/path pairs require the backend-owned `FASTAPI_PUBLIC_INGRESS` declaration and the gateway's matching admission marker. Anonymous requests have no logged user, and credential/identity headers are stripped. Unlisted routes and methods require authentication. Applications still validate provider callback state or webhook signatures.
 
-OPTIONS receives an anonymous context. Platform health is handled by the launcher's external health wrapper. WebSockets preserve the existing gateway ticket/header contract, use the same getter while the connection is active, and reset identity on disconnect; HTTP caller assertions do not replace their transport contract.
+OPTIONS receives an anonymous context. A CORS preflight from an allowed origin is answered by the [runtime layers](#runtime-layers) before it reaches the application. The platform's health path is answered by the runtime layers too, before the caller check. WebSockets preserve the existing gateway ticket/header contract, use the same getter while the connection is active, and reset identity on disconnect; HTTP caller assertions do not replace their transport contract.
 
 ## Migration
 
-Existing application factories must add the installer before adopting the corresponding launcher. Replace direct verifier calls, private ContextVar manipulation, or caller lookups through process authentication with `User.get_logged_user()`. The launcher rejects missing/mismatched integration at startup. Keep Django signing, key discovery and gateway forwarding available before deploying proof-required applications.
+Existing application factories must add the installer before adopting the corresponding launcher. Replace direct verifier calls, private ContextVar manipulation, or caller lookups through process authentication with `User.get_logged_user()`. The launcher rejects missing/mismatched integration at startup. Keep the platform backend's signing and key discovery and the platform gateway's forwarding available before deploying proof-required applications.
 
 The identity answers who called. Application resource policy stays in the application. See [server verification](../server/caller_assertions.md) and [ADR-0036](../../adr/0036-request-scoped-logged-user.md).

@@ -1,3 +1,5 @@
+import json
+import logging
 import os
 import sys
 
@@ -23,6 +25,22 @@ def isolated_sdk_imports():
     yield
     reset_sdk_modules()
     sys.modules.update(snapshot)
+
+
+@pytest.fixture
+def runtime_log():
+    """The lines the runtime layers write, as dicts, in the order they were written."""
+    lines = []
+
+    class _Keep(logging.Handler):
+        def emit(self, record):
+            lines.append(json.loads(record.getMessage()))
+
+    namespace = logging.getLogger("mainsequence_runtime")
+    handler = _Keep()
+    namespace.addHandler(handler)
+    yield lines
+    namespace.removeHandler(handler)
 
 
 @pytest.fixture

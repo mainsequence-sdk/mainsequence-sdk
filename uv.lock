@@ -353,11 +353,11 @@ wheels = [
 
 [[package]]
 name = "docutils"
-version = "0.23"
+version = "0.23.2"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/39/a4/5180d9afc57e8fca05601dd652bdff19604c218814037fe90ffc7625a50a/docutils-0.23.tar.gz", hash = "sha256:746f5060322511280a1e50eb76846ed6bf2342984b2ac04dc42caa1a8d78799e", size = 2303823, upload-time = "2026-05-27T17:41:06.934Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/7b/23/ea3a45c92502f5ce03735e02bbd9ce2f140817a0768f728cfa7307f7acc5/docutils-0.23.2.tar.gz", hash = "sha256:fec9e0c783ddf63dd47727924e28382f5ba2ceae089eb68f150781cd8c4a8bee", size = 2305517, upload-time = "2026-12-17T21:28:22.487Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/32/91/30151a39f7570f448ed84529390628a651d7f27c87d73c9b887f8189695e/docutils-0.23-py3-none-any.whl", hash = "sha256:25d013af9bf23bc1c7b2b093dff4208166c53a94786c9e447808335ef1185fea", size = 634701, upload-time = "2026-05-27T17:40:58.442Z" },
+    { url = "https://files.pythonhosted.org/packages/47/c2/147f3302953496a8cd6e4ae53f51b8d1633e684f3bf2f298507a7e9cf5eb/docutils-0.23.2-py3-none-any.whl", hash = "sha256:6a1fd7a2f948c0f79c004e7667a1e33a7bd201c3eacdcdede797bf5d5ac23d57", size = 635073, upload-time = "2026-12-17T21:28:13.77Z" },
 ]
 
 [[package]]
@@ -753,7 +753,7 @@ wheels = [
 
 [[package]]
 name = "mainsequence"
-version = "9.0.53"
+version = "9.0.54"
 source = { editable = "." }
 dependencies = [
     { name = "cachetools" },
@@ -761,6 +761,7 @@ dependencies = [
     { name = "click" },
     { name = "concurrent-log-handler" },
     { name = "keyring" },
+    { name = "mainsequence-runtime" },
     { name = "opentelemetry-api" },
     { name = "opentelemetry-exporter-otlp" },
     { name = "opentelemetry-sdk" },
@@ -813,6 +814,7 @@ requires-dist = [
     { name = "click", specifier = ">=8.3.3" },
     { name = "concurrent-log-handler" },
     { name = "keyring", specifier = ">=25.7.0,<26" },
+    { name = "mainsequence-runtime", specifier = ">=0.1.0" },
     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=2.3,<3" },
     { name = "opentelemetry-api", specifier = ">=1.45.2" },
     { name = "opentelemetry-exporter-otlp" },
@@ -853,6 +855,19 @@ dev = [
     { name = "pytest", specifier = ">=9.0.3" },
     { name = "ruff", specifier = ">=0.14.0" },
     { name = "twine" },
+]
+
+[[package]]
+name = "mainsequence-runtime"
+version = "0.1.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "starlette" },
+    { name = "structlog" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/50/47/8c939cb39ebd2bbe30acef516b8802622d62c8136931a83f4679736f24c3/mainsequence_runtime-0.1.0.tar.gz", hash = "sha256:fcf3d33d2f01c8ded2795e15d08202e7ee7f386a026543a8c075852b487ce11e", size = 21866, upload-time = "2026-12-28T10:03:42.241Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/9e/e8/adebf1aa0f288002522ed8a90910581fcb9e19f610872d5dedb1b1492f9d/mainsequence_runtime-0.1.0-py3-none-any.whl", hash = "sha256:079ce29d46ffee9846c9ec75ba4e2404fc196410e71da0ee6d56c42a07fae45e", size = 26509, upload-time = "2026-12-28T10:03:41.138Z" },
 ]
 
 [[package]]

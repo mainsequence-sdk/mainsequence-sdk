@@ -122,10 +122,12 @@ code reads the context with OpenTelemetry's standard API,
 
 - **FastAPI releases.** `install_request_identity(app)` makes each request's
   `baggage` the OpenTelemetry context of that request, next to the caller it
-  verifies, and the request's own span its current span: the span the
-  platform's launcher names for the request, or, without one (in local
-  development, for example), the request's `traceparent` as its parent. See
-  [Caller context](../fastapi/index.md#caller-context) on the FastAPI page.
+  verifies, and the request's own span its current span: the span its runtime
+  layers name for the request and write on the request's log line, on a
+  developer's computer too, as a child of the request's `traceparent` when it
+  has one. See
+  [Caller context](../fastapi/index.md#caller-context) and
+  [Runtime layers](../fastapi/index.md#runtime-layers) on the FastAPI page.
 - **Job runs.** `import mainsequence` restores `TRACEPARENT` and `BAGGAGE` as
   the process's OpenTelemetry context. See
   [Caller context in a run](../infrastructure/scheduling_jobs.md#caller-context-in-a-run).
@@ -151,15 +153,18 @@ code reads the context with OpenTelemetry's standard API,
 
 A trace is the set of runtime log lines that share one W3C trace id. Each hop
 writes one line that is its span, with `trace_id`, `span_id`, `parent_span_id`
-and `duration_ms`: the platform writes those of the gateway, a release's
-request, a Job run and an Agent's work, and the SDK writes one for each call it
+and `duration_ms`: the platform writes those of the gateway, a Job run and an
+Agent's work, the runtime layers that `install_request_identity` adds write a
+release's request, and the SDK writes one for each call it
 makes to the platform, and for each call your own code wraps in
 [`ResourceRelease.call` or `dependency_call`](#calls-a-library-sends-itself).
 Spans are log lines only: the SDK exports nothing over OTLP and sets no
 OpenTelemetry provider.
 
 **The current span.** In a FastAPI release it is the request's own span, as
-the platform's launcher names it; in a Job run it is the run's span, from
+the runtime layers name it on the request's log line
+([ADR 0043](../../adr/0043-runtime-layers-through-install-request-identity.md));
+in a Job run it is the run's span, from
 `TRACEPARENT`. It is a non-recording span: it has ids, and nothing records it.
 A span your own OpenTelemetry instrumentation records wins.
 
