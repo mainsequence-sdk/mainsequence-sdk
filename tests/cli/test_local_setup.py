@@ -272,7 +272,7 @@ def test_code_repository_set_up_locally(cli_mod, runner, monkeypatch, tmp_path):
     assert deploy_key_requests[0][0][2] == "ssh-ed25519 AAA test"
     assert deploy_key_requests[0][1] == {}
 
-    env_file = base / "org" / "projects" / "demo-code-repository-uid-123" / ".env"
+    env_file = base / "org" / "code-repositories" / "demo-code-repository-uid-123" / ".env"
     assert env_file.exists()
     # The checkout gets the endpoint and no credential, even though a session exists.
     assert env_file.read_text(encoding="utf-8") == "MAINSEQUENCE_ENDPOINT=https://backend.test\n"
@@ -376,7 +376,7 @@ def test_code_repository_set_up_locally_runtime_credential(cli_mod, runner, monk
 
     # A runtime receives its credential in its own environment. None of it, and
     # no exchanged token, is copied into the checkout.
-    env_file = base / "org" / "projects" / "demo-code-repository-uid-123" / ".env"
+    env_file = base / "org" / "code-repositories" / "demo-code-repository-uid-123" / ".env"
     assert env_file.read_text(encoding="utf-8") == "MAINSEQUENCE_ENDPOINT=https://backend.test\n"
 
 
@@ -462,25 +462,156 @@ def test_code_repository_open_rejects_non_checkout_without_creating_git_metadata
     assert not (target / ".git").exists()
 
 
-def test_code_repository_delete_local(cli_mod, runner, monkeypatch, tmp_path, git_checkout):
+@pytest.fixture
+def set_up_locally(cli_mod, runner, monkeypatch, tmp_path):
+    """Run `set-up-locally` for a CodeRepository named Demo, with `git clone` recorded."""
     base = tmp_path / "base"
-    code_repository_path = git_checkout("base/org/projects/demo-123")
-    (code_repository_path / "x.txt").write_text("x", encoding="utf-8")
+    clones = []
 
+    monkeypatch.setattr(cli_mod, "_require_login", lambda: {"username": "u"})
+    monkeypatch.setattr(cli_mod.cfg, "get_config", lambda: {"mainsequence_path": str(base)})
+    monkeypatch.setattr(cli_mod.cfg, "backend_url", lambda: "https://backend.test")
+    monkeypatch.setattr(cli_mod, "_org_slug_from_profile", lambda: "org")
     monkeypatch.setattr(
-        cli_mod.cfg,
-        "get_config",
-        lambda: {"mainsequence_path": str(base)},
+        cli_mod,
+        "resolve_code_repository",
+        lambda _: {"uid": "code-repository-uid-123", "code_repository_name": "Demo"},
+    )
+    monkeypatch.setattr(
+        cli_mod,
+        "_resolve_code_repository_branch",
+        lambda *_, **__: {"repository_branch": "main", "is_initialized": True},
+    )
+    monkeypatch.setattr(
+        cli_mod,
+        "_resolve_code_repository_repository_ssh_url",
+        lambda _: "git@github.com:org/repo.git",
+    )
+    monkeypatch.setattr(
+        cli_mod,
+        "_ensure_code_repository_repository_ssh_access",
+        lambda **_: (tmp_path / "key", "ssh-ed25519 AAA test", {}),
+    )
+    monkeypatch.setattr(cli_mod, "_copy_clipboard", lambda _: False)
+    monkeypatch.setattr(cli_mod, "start_agent_and_add_key", lambda *_: {})
+
+    def _clone(cmd, env=None, cwd=None):
+        target = pathlib.Path(cmd[-1])
+        target.mkdir()
+        clones.append(target)
+        return 0
+
+    monkeypatch.setattr(cli_mod.subprocess, "call", _clone)
+
+    def run():
+        result = runner.invoke(
+            cli_mod.app, ["code-repository", "set-up-locally", "code-repository-uid-123"]
+        )
+        return result, clones
+
+    return run
+
+
+@pytest.mark.parametrize("folder", ["code-repositories", "projects"])
+@pytest.mark.parametrize("name", ["demo", "earlier-name"])
+def test_code_repository_set_up_locally_reports_existing_checkout(
+    set_up_locally, tmp_path, git_checkout, folder, name
+):
+    existing = git_checkout(f"base/org/{folder}/{name}-code-repository-uid-123")
+
+    result, clones = set_up_locally()
+
+    assert result.exit_code == 2
+    assert str(existing) in result.output.replace("\n", "")
+    assert clones == []
+    assert existing.is_dir()
+    if folder == "projects":
+        assert not (tmp_path / "base/org/code-repositories").exists()
+
+
+def test_code_repository_set_up_locally_ignores_unrelated_projects_folders(
+    set_up_locally, tmp_path, git_checkout
+):
+    git_checkout("base/org/projects/demo-other-uid")
+    # The same UID, but not a Git checkout.
+    (tmp_path / "base/org/projects/demo-code-repository-uid-123").mkdir()
+
+    result, clones = set_up_locally()
+
+    assert result.exit_code == 0, result.output
+    assert clones == [tmp_path / "base/org/code-repositories/demo-code-repository-uid-123"]
+
+
+def test_code_repository_set_up_locally_prefers_code_repositories_checkout(
+    set_up_locally, git_checkout
+):
+    earlier = git_checkout("base/org/projects/demo-code-repository-uid-123")
+    current = git_checkout("base/org/code-repositories/demo-code-repository-uid-123")
+
+    result, clones = set_up_locally()
+
+    output = result.output.replace("\n", "")
+    assert result.exit_code == 2
+    assert str(current) in output
+    assert str(earlier) not in output
+    assert clones == []
+
+
+def test_code_repository_set_up_locally_rejects_ambiguous_checkouts(set_up_locally, git_checkout):
+    git_checkout("base/org/projects/one-code-repository-uid-123")
+    git_checkout("base/org/projects/two-code-repository-uid-123")
+
+    result, clones = set_up_locally()
+
+    assert result.exit_code == 1
+    assert "Several local folders match" in result.output
+    assert clones == []
+
+
+@pytest.fixture
+def delete_local(cli_mod, runner, monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        cli_mod.cfg, "get_config", lambda: {"mainsequence_path": str(tmp_path / "base")}
     )
     monkeypatch.setattr(cli_mod, "get_current_user_profile", lambda: {"organization": "Org"})
-    monkeypatch.setattr(cli_mod, "_org_slug_from_profile", lambda: "org")
 
-    result = runner.invoke(
-        cli_mod.app,
-        ["code-repository", "delete-local", "--path", str(code_repository_path), "--yes"],
-    )
+    def run(path):
+        return runner.invoke(
+            cli_mod.app, ["code-repository", "delete-local", "--path", str(path), "--yes"]
+        )
+
+    return run
+
+
+@pytest.mark.parametrize("folder", ["code-repositories", "projects"])
+def test_code_repository_delete_local(delete_local, git_checkout, folder):
+    code_repository_path = git_checkout(f"base/org/{folder}/demo-123")
+    (code_repository_path / "x.txt").write_text("x", encoding="utf-8")
+
+    result = delete_local(code_repository_path)
+
     assert result.exit_code == 0
     assert not code_repository_path.exists()
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        "elsewhere/demo-123",
+        "base/org/demo-123",
+        "base/org/projects-old/demo-123",
+        "base/other-org/code-repositories/demo-123",
+        "base/other-org/projects/demo-123",
+    ],
+)
+def test_code_repository_delete_local_refuses_other_folders(delete_local, git_checkout, location):
+    code_repository_path = git_checkout(location)
+
+    result = delete_local(code_repository_path)
+
+    assert result.exit_code == 1
+    assert "Refusing to delete outside" in result.output
+    assert code_repository_path.is_dir()
 
 
 def test_code_repository_open_signed_terminal(cli_mod, runner, monkeypatch, tmp_path, git_checkout):
