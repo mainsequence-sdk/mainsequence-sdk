@@ -632,9 +632,53 @@ def copy_instructions_to_clipboard(
 # ---------- helpers ----------
 
 
-def _code_repositories_root(base_dir: str, org_slug: str) -> pathlib.Path:
-    p = pathlib.Path(base_dir).expanduser()
-    return p / org_slug / "projects"
+def _code_repositories_roots(base_dir: str, org_slug: str) -> tuple[pathlib.Path, pathlib.Path]:
+    """
+    Return the folders of one organization that hold CodeRepository checkouts.
+
+    New checkouts go in the first, `code-repositories`. Checkouts already in the
+    second, `projects`, are still recognized, so none is cloned twice.
+    """
+    organization_dir = pathlib.Path(base_dir).expanduser() / org_slug
+    return organization_dir / "code-repositories", organization_dir / "projects"
+
+
+def _find_local_code_repository(
+    roots: tuple[pathlib.Path, pathlib.Path], *, code_repository_uid: str, checkout_name: str
+) -> pathlib.Path | None:
+    """
+    Find the local checkout of a CodeRepository by its UID.
+
+    The folder name ends with the UID, so a checkout is found even when the
+    CodeRepository had another name when it was cloned. In `projects`, only a Git
+    checkout counts.
+
+    Raises:
+        ApiError when several folders match and none has the current name.
+    """
+    current_root, earlier_root = roots
+    for root in (current_root, earlier_root):
+        if not root.is_dir():
+            continue
+        matches = sorted(
+            entry
+            for entry in root.iterdir()
+            if not entry.name.startswith(".")
+            and entry.name.endswith(f"-{code_repository_uid}")
+            and (root == current_root or (entry / ".git").exists())
+        )
+        exact = next((entry for entry in matches if entry.name == checkout_name), None)
+        if exact is not None:
+            return exact
+        if len(matches) > 1:
+            folders = ", ".join(str(entry) for entry in matches)
+            raise ApiError(
+                f"Several local folders match CodeRepository {code_repository_uid}: {folders}. "
+                "Resolve the duplicate folders first."
+            )
+        if matches:
+            return matches[0]
+    return None
 
 
 def _org_slug_from_profile() -> str:
@@ -7275,11 +7319,15 @@ def code_repository_set_up_locally(
 
     Workflow:
     - ensure, register when needed, and verify a repository-specific SSH key,
-    - clone the repository into the local CodeRepositories root,
+    - clone the repository into `<base>/<organization>/code-repositories/`,
     - write `.env` with the backend endpoint.
 
     `.env` receives no credential. The SDK reads the saved CLI session when it is
     imported, and other local tools obtain a token with `mainsequence auth token`.
+
+    A CodeRepository that already has a checkout, there or in
+    `<base>/<organization>/projects/`, is not cloned again: the command reports the
+    path of that checkout and exits with code 2.
 
     Parameters
     ----------
@@ -7338,13 +7386,22 @@ def code_repository_set_up_locally(
         raise typer.Exit(1) from e
 
     name = safe_slug(p.get("code_repository_name") or f"code-repository-{code_repository_uid}")
-    code_repositories_root = _code_repositories_root(base, org_slug)
+    roots = _code_repositories_roots(base, org_slug)
+    code_repositories_root = roots[0]
     target_dir = code_repositories_root / f"{name}-{code_repository_uid}"
-    code_repositories_root.mkdir(parents=True, exist_ok=True)
 
-    if target_dir.exists():
-        warn(f"Target already exists: {target_dir}")
+    try:
+        existing_dir = _find_local_code_repository(
+            roots, code_repository_uid=code_repository_uid, checkout_name=target_dir.name
+        )
+    except (ApiError, OSError) as e:
+        error(str(e))
+        raise typer.Exit(1) from e
+    if existing_dir is not None:
+        warn(f"Target already exists: {existing_dir}")
         raise typer.Exit(2)
+
+    code_repositories_root.mkdir(parents=True, exist_ok=True)
 
     try:
         key_path, pub, _git_env = _ensure_code_repository_repository_ssh_access(
@@ -7433,7 +7490,8 @@ def code_repository_delete_local(
     """
     Delete a local CodeRepository folder.
 
-    Safety checks prevent deletion outside the configured CodeRepositories root.
+    Safety checks prevent deletion outside the organization's `code-repositories`
+    and `projects` folders.
 
     Parameters
     ----------
@@ -7453,7 +7511,7 @@ def code_repository_delete_local(
     """
     p = _resolve_code_repository_dir(code_repository_id, path)
 
-    # Determine the CodeRepositories root for the safety check.
+    # Determine the CodeRepositories roots for the safety check.
     cfg_obj = cfg.get_config()
     base = cfg_obj["mainsequence_path"]
     org_slug = "default"
@@ -7464,12 +7522,10 @@ def code_repository_delete_local(
     except Exception:
         pass
 
-    code_repositories_root = _code_repositories_root(base, org_slug).resolve()
-    try:
-        p.resolve().relative_to(code_repositories_root)
-    except Exception as e:
-        error(f"Refusing to delete outside the CodeRepositories root: {p}")
-        raise typer.Exit(1) from e
+    roots = _code_repositories_roots(base, org_slug)
+    if not any(p.resolve().is_relative_to(root.resolve()) for root in roots):
+        error(f"Refusing to delete outside the CodeRepositories roots: {p}")
+        raise typer.Exit(1)
 
     warning_text = (
         "This will permanently delete the local CodeRepository folder.\n"

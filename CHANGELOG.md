@@ -4,6 +4,18 @@ All notable changes to this project should be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows versioned releases.
 
+## [9.0.55] - 2026-12-28
+
+**Local CodeRepository checkouts are created in `<base>/<organization>/code-repositories/`.**
+`mainsequence code-repository set-up-locally` clones into that folder instead of
+`<base>/<organization>/projects/`. Checkouts already in `projects/` keep working where they are,
+and nothing is moved:
+
+- `set-up-locally` finds a checkout of the same CodeRepository UID in either folder, also when the
+  CodeRepository was renamed after it was cloned, and reports its path instead of cloning a second
+  copy. When several folders match the UID and none has the current name, it stops and lists them.
+- `delete-local` accepts a checkout in either folder and still refuses any other path.
+
 ## [9.0.54] - 2026-12-27
 
 **`install_request_identity(app)` also installs the platform's runtime layers (ADR 0043).** The
