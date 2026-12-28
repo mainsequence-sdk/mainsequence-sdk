@@ -17,9 +17,11 @@ structured-output key, runtime discriminator, import, or alias is accepted.
 7. Update structured-output consumers to read the canonical repository fields.
 
 New local setup uses
-`<base>/<organization>/projects/<checkout>`. Existing checkouts are
-ordinary Git repositories and may be moved deliberately; the SDK does not
-search superseded managed-directory conventions.
+`<base>/<organization>/code-repositories/<checkout>`. A checkout already in
+`<base>/<organization>/projects/` stays there: `set-up-locally` reports its path
+instead of cloning a second copy, and `delete-local` accepts it. The SDK moves
+no checkout. Checkouts are ordinary Git repositories and may be moved
+deliberately.
 
 The migration scaffold generates `CodeRepositoryAlembicVersion`. Existing
 authored migration registries continue to use the class name recorded in their
