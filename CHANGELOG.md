@@ -9,7 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 **`install_request_identity(app)` also installs the platform's runtime layers (ADR 0043).** The
 platform launcher that wrapped every FastAPI application from the outside is being removed, and
 the line clients already write takes over what it added, through the new run-time dependency
-`mainsequence-runtime>=0.1.0.dev5`:
+`mainsequence-runtime>=0.1.0`:
 
 - `GET /ms-health-deployment` answers `200` with `{"status": "ready"}` once the application has
   started, and `503` before that or after it stops, before the caller check and before any

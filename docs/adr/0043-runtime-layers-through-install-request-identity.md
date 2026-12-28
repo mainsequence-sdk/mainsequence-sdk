@@ -61,10 +61,10 @@ and in local mode alike. Everything else the function does is unchanged: the
 identity middleware, the `app.state.mainsequence_request_identity` declaration,
 its arguments and its errors.
 
-`mainsequence-runtime` is a run-time dependency of the SDK. The specifier names
-a development release, `>=0.1.0.dev3`, so installers accept it; a final release
-follows. `0.1.0.dev3` is the first release in which a process that is not
-hosted needs none of the runtime settings.
+`mainsequence-runtime` is a run-time dependency of the SDK, `>=0.1.0`, its
+first final release. An installer therefore never takes a development release
+of it for a final SDK. `0.1.0` is the first release in which no runtime setting
+is required, deployed or not.
 
 ### 2. The order inside the function
 
@@ -156,8 +156,8 @@ runtime layers run inside them, around the application's stack:
 
 ## What was built
 
-- `pyproject.toml` declares `mainsequence-runtime>=0.1.0.dev5`; `uv.lock` and
-  `requirements.txt` carry `mainsequence-runtime 0.1.0.dev5` and `starlette`,
+- `pyproject.toml` declares `mainsequence-runtime>=0.1.0`; `uv.lock` and
+  `requirements.txt` carry `mainsequence-runtime 0.1.0` and `starlette`,
   `anyio` with it.
 - `mainsequence/server/fastapi.py`: `install_request_identity` calls
   `install_runtime_layers(app)` as in section 2, and its docstring says what
