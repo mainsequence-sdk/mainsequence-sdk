@@ -176,6 +176,7 @@ mainsequence constants --help
 mainsequence secrets --help
 mainsequence agent --help
 mainsequence organization --help
+mainsequence base-images --help
 mainsequence skills list
 mainsequence skills path
 mainsequence skills path sdk_code_repository_execution
@@ -260,6 +261,11 @@ mainsequence organization teams access grant <TEAM_UID> viewer --user <USER_UID>
 mainsequence organization teams access revoke <TEAM_UID> <BINDING_UID>
 mainsequence organization teams access explain <TEAM_UID> organization-teams.update
 mainsequence organization teams delete <TEAM_UID>
+mainsequence base-images list
+mainsequence base-images update
+mainsequence base-images update --cloud <CLOUD_ACCOUNT_UID> --branch <BRANCH_UID>
+mainsequence base-images register <REGISTRY>/<REPOSITORY>:<TAG> --title "Research Python 3.13"
+mainsequence base-images remove <BASE_IMAGE_UID>
 
 # 1) List and create
 mainsequence code-repository list
@@ -610,6 +616,91 @@ message. The CLI has no access commands for branches and Projects; use their
 access methods. See
 [Code Repositories, Branches and Projects](../knowledge/infrastructure/code_repositories.md)
 and [Who Has Access to an Object](../knowledge/infrastructure/object_access.md).
+
+## Base images
+
+```bash
+mainsequence base-images list
+mainsequence base-images update
+mainsequence base-images update --branch <BRANCH_UID> --branch <OTHER_BRANCH_UID>
+mainsequence base-images update --cloud <CLOUD_ACCOUNT_UID>
+mainsequence base-images register <REGISTRY>/<REPOSITORY>:<TAG> --title "Research Python 3.13"
+mainsequence base-images register <REGISTRY>/<REPOSITORY>@sha256:<DIGEST> --title "Research Python 3.13" --description "With the vendor's drivers"
+mainsequence base-images remove <BASE_IMAGE_UID>
+mainsequence base-images remove <BASE_IMAGE_UID> --yes
+```
+
+A code repository builds on a base image. Main Sequence publishes base images,
+and your Organization can also build its Python repositories on an image of its
+own.
+
+- `list` prints two groups. "Main Sequence" has the base images the platform
+  publishes, of every repository type: each image's newest published version,
+  the version your Organization's cloud account holds, and how the two
+  compare: "Update available", "Update pending", "Update running", "Update
+  failed" with the reason, or "Up to date". "Your Organization" has the images
+  your Organization registered, each with its address and its state: "Not
+  built on yet" until a build is made on it, then "Ready", or "Failed" with the
+  reason.
+- `update` copies the newest published version of the platform's base images
+  into your Organization's cloud account. Nothing is rebuilt or redeployed. A
+  branch named with `--branch`, which can be repeated, builds on the new
+  version from its next build; every other branch keeps the version it builds
+  on. When your Organization has one cloud account, the command uses it; when
+  it has several, the command lists them and asks for `--cloud <UID>`. The
+  cloud account has to be active; otherwise the platform refuses and the
+  command prints its message. It needs the `cloud-tenancies.operate` action.
+- `register` registers an image of your Organization's own. `IMAGE` is the
+  image's address in the registry of your Organization's cloud account, with a
+  tag or a digest; `--title` is required and `--description` is optional. The
+  platform reads the image in your registry before it answers, which can take
+  several seconds; when it cannot do so now, the command says to run it again.
+  When the platform refuses the image, the command prints its reason as
+  written. It needs the `cloud-tenancies.manage_base_images` action, which
+  Organization administrators hold.
+- `remove` takes one of your Organization's images off the platform only: it
+  stays in your registry, and what was built on it keeps running. The command
+  reads the image first, for the preview, and asks for confirmation unless
+  `--yes` is passed. The platform refuses while branches build on the image,
+  and the command prints its reason as written.
+
+Every command accepts `--json` and `--timeout`. With `--json`, `list` prints
+`{"main_sequence": [...], "organization": [...]}`, `update` prints
+`{"started": true, "cloud_tenancy": {...}, "branch_uids": [...]}`, where
+`started` is `false` when there was nothing to copy, and `register` and
+`remove` print the image. A refused command prints the platform's message.
+
+### An image of your own
+
+An image of your own needs Linux for amd64 processors, a shell, and Python 3.13
+or newer with pip. Registering runs nothing: the first build made on the image
+checks it, and `list` then shows it as "Ready" or "Failed".
+
+A registered image is one digest. A new build of your image is registered as a
+new image, and you move the branches to it yourself. A repository built on your
+own image runs whatever that image holds, and needs a `requirements.txt` or
+`pyproject.toml` at its root.
+
+The CLI has no command that moves a branch. A branch selects an image of your
+own through its `organization_base_image_uid` field, and reads the selected
+image in `organization_base_image`, which is `None` while the branch builds on
+a base image the platform publishes:
+
+```python
+from mainsequence.client import CodeRepositoryBranch
+
+branch = CodeRepositoryBranch.patch_by_uid(
+    "<BRANCH_UID>",
+    organization_base_image_uid="<BASE_IMAGE_UID>",
+)
+print(branch.organization_base_image.title)
+```
+
+The same operations are available as `CodeRepositoryBaseImage.filter()`,
+`OrganizationBaseImage.filter()`, `OrganizationBaseImage.create()`,
+`OrganizationBaseImage.delete()` and `CloudTenancy.update_images()` in
+`mainsequence.client`. See
+[Dependencies and the deployed image](../knowledge/cli.md#dependencies-and-the-deployed-image).
 
 ## Agents
 

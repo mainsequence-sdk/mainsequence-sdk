@@ -2105,6 +2105,220 @@ def delete_code_repository_image(
         raise _as_cli_error(e) from e
 
 
+def _refusal_reason(exc: BaseException) -> str | None:
+    """
+    Find the reason the platform gave, in plain words, for a request it refused.
+
+    A refused request answers `400` or `409` with `detail`, one sentence or a
+    list of sentences. The SDK keeps the body as the error's `payload` and
+    renders a list as JSON in the error's message; the reason is returned here
+    as the platform wrote it.
+    """
+    seen: BaseException | None = exc
+    while seen is not None:
+        if type(seen).__name__ in {"BadRequestError", "ConflictError"}:
+            payload = getattr(seen, "payload", None)
+            detail = payload.get("detail") if isinstance(payload, dict) else None
+            if isinstance(detail, str) and detail.strip():
+                return detail
+            if isinstance(detail, list) and detail and all(isinstance(i, str) for i in detail):
+                return " ".join(detail)
+            return None
+        seen = seen.__cause__
+    return None
+
+
+def _run_base_image_operation(
+    class_name: str,
+    operation,
+    *,
+    not_found: str | None = None,
+):
+    """
+    Run `operation(ClientModel)` on a base image or cloud account model of the SDK client.
+
+    A refused action is not a missing session: it keeps the platform's message
+    and names the policies that would allow it. A request the platform refuses
+    with a reason keeps that reason alone, as written. An object that cannot be
+    reached is reported with `not_found`. Every other failure keeps its message;
+    the command that called says what failed.
+    """
+    try:
+        return _run_sdk_model_operation(
+            module_name="mainsequence.client.models_foundry",
+            class_name=class_name,
+            operation=operation,
+        )
+    except Exception as e:
+        refusal = _permission_refusal(e)
+        if refusal is not None:
+            denied, policies = refusal
+            raise ApiError(f"{denied}{policies}") from e
+        reason = _refusal_reason(e)
+        if reason is not None:
+            raise ApiError(reason) from e
+        if not_found is not None and type(e).__name__ == "NotFoundError":
+            raise ApiError(not_found) from e
+        if isinstance(e, (ApiError, NotLoggedIn)):
+            raise
+        raise _as_cli_error(e) from e
+
+
+def list_platform_base_images(
+    *,
+    timeout: int | None = None,
+) -> list[dict[str, Any]]:
+    """
+    List the base images Main Sequence publishes, of every repository type, via SDK client model.
+
+    Single source of truth:
+      - delegates the request and payload parsing to `CodeRepositoryBaseImage.filter()`
+    """
+    images = _run_base_image_operation(
+        "CodeRepositoryBaseImage",
+        lambda ClientBaseImage: ClientBaseImage.filter(timeout=timeout),
+    )
+    return [_sdk_object_to_dict(image) for image in list(images or [])]
+
+
+def list_organization_base_images(
+    *,
+    search: str | None = None,
+    timeout: int | None = None,
+) -> list[dict[str, Any]]:
+    """
+    List the Organization's own registered base images via SDK client model.
+
+    Single source of truth:
+      - delegates the request, paging and payload parsing to `OrganizationBaseImage.filter()`
+    """
+    images = _run_base_image_operation(
+        "OrganizationBaseImage",
+        lambda ClientBaseImage: ClientBaseImage.filter(timeout=timeout, search=search),
+    )
+    return [_sdk_object_to_dict(image) for image in list(images or [])]
+
+
+def get_organization_base_image(
+    image_uid: str,
+    *,
+    timeout: int | None = None,
+) -> dict[str, Any]:
+    """
+    Retrieve one of the Organization's own base images via SDK client model.
+    """
+    image = _run_base_image_operation(
+        "OrganizationBaseImage",
+        lambda ClientBaseImage: ClientBaseImage.get_by_uid(str(image_uid), timeout=timeout),
+        not_found=f"Base image not found: {image_uid}",
+    )
+    return _sdk_object_to_dict(image)
+
+
+def register_organization_base_image(
+    *,
+    image: str,
+    title: str,
+    description: str = "",
+    timeout: int | None = None,
+) -> dict[str, Any]:
+    """
+    Register one image of the Organization's own as a base image via SDK client model.
+
+    Single source of truth:
+      - delegates the request and payload parsing to `OrganizationBaseImage.create()`
+
+    The platform reads the registry before it answers, which can take several
+    seconds. A `503` means it could not do so now, and the request can be sent
+    again.
+    """
+    try:
+        registered = _run_base_image_operation(
+            "OrganizationBaseImage",
+            lambda ClientBaseImage: ClientBaseImage.create(
+                image=image,
+                title=title,
+                description=description,
+                timeout=timeout,
+            ),
+        )
+    except ApiError as e:
+        if getattr(e.__cause__, "status_code", None) == 503:
+            raise ApiError(
+                "The platform could not check the image right now (503). Run the command again."
+            ) from e
+        raise
+    return _sdk_object_to_dict(registered)
+
+
+def remove_organization_base_image(
+    image_uid: str,
+    *,
+    timeout: int | None = None,
+) -> None:
+    """
+    Remove one of the Organization's own base images from the platform via SDK client model.
+
+    Single source of truth:
+      - delegates deletion to `OrganizationBaseImage.destroy_by_uid()`
+
+    The image is addressed by its UID alone and is not read first. It stays in
+    the registry. The platform refuses while branches build on the image, and
+    its reason is kept as written.
+    """
+    _run_base_image_operation(
+        "OrganizationBaseImage",
+        lambda ClientBaseImage: ClientBaseImage.destroy_by_uid(str(image_uid), timeout=timeout),
+        not_found=f"Base image not found: {image_uid}",
+    )
+
+
+def list_cloud_tenancies(
+    *,
+    timeout: int | None = None,
+) -> list[dict[str, Any]]:
+    """
+    List the cloud accounts connected to the Organization via SDK client model.
+
+    Single source of truth:
+      - delegates the request, paging and payload parsing to `CloudTenancy.filter()`
+    """
+    tenancies = _run_base_image_operation(
+        "CloudTenancy",
+        lambda ClientCloudTenancy: ClientCloudTenancy.filter(timeout=timeout),
+    )
+    return [_sdk_object_to_dict(tenancy) for tenancy in list(tenancies or [])]
+
+
+def update_cloud_tenancy_images(
+    cloud_tenancy_uid: str,
+    *,
+    branch_uids: list[str] | None = None,
+    timeout: int | None = None,
+) -> dict[str, Any]:
+    """
+    Copy the newest published base images into one cloud account via SDK client model.
+
+    Single source of truth:
+      - delegates the request and payload parsing to `CloudTenancy.update_images()`
+
+    The account is addressed by its UID alone and is not read first. Returns
+    `started`, whether a copy started, and `cloud_tenancy`, the account as the
+    platform answered it.
+    """
+    update = _run_base_image_operation(
+        "CloudTenancy",
+        lambda ClientCloudTenancy: ClientCloudTenancy.model_construct(
+            uid=str(cloud_tenancy_uid)
+        ).update_images(branch_uids=list(branch_uids or []), timeout=timeout),
+        not_found=f"Cloud account not found: {cloud_tenancy_uid}",
+    )
+    return {
+        "started": bool(update.started),
+        "cloud_tenancy": _sdk_object_to_dict(update.cloud_tenancy),
+    }
+
+
 def _normalize_release_kind_value(value: Any) -> str | None:
     if value is None:
         return None

@@ -51,6 +51,7 @@ def test_cli_auth_and_resource_roots_match_backend_contract():
     from mainsequence.client.agent_runtime_models import Agent, AgentSession
     from mainsequence.client.base import BaseObjectOrm
     from mainsequence.client.github_issues import GitHubIssue, GitHubIssueOperation
+    from mainsequence.client.models_foundry import CloudTenancy, OrganizationBaseImage
     from mainsequence.client.models_user import Notification, Organization, Team
 
     assert AUTH_PATHS == {
@@ -64,10 +65,12 @@ def test_cli_auth_and_resource_roots_match_backend_contract():
     resource_endpoints = set(BaseObjectOrm.END_POINTS.values()) | {
         Agent.ENDPOINT,
         AgentSession.ENDPOINT,
+        CloudTenancy.ENDPOINT,
         GitHubIssue.ENDPOINT,
         GitHubIssueOperation.ENDPOINT,
         Notification.ENDPOINT,
         Organization.ENDPOINT,
+        OrganizationBaseImage.ENDPOINT,
         Team.ENDPOINT,
     }
     assert resource_endpoints == {
@@ -75,6 +78,7 @@ def test_cli_auth_and_resource_roots_match_backend_contract():
         "agents",
         "artifacts",
         "buckets",
+        "cloud-tenancies",
         "constants",
         "deployment-runs",
         "github-organizations",
@@ -83,6 +87,7 @@ def test_cli_auth_and_resource_roots_match_backend_contract():
         "job-runs",
         "jobs",
         "notifications",
+        "organization-base-images",
         "organization-projects",
         "organizations",
         "code-repository-base-images",

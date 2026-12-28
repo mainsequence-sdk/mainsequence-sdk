@@ -120,6 +120,7 @@ from .api import (
     get_current_user_profile,
     get_logged_user_details,
     get_or_create_agent_session,
+    get_organization_base_image,
     get_organization_team,
     get_organization_team_access,
     get_resource_release,
@@ -132,6 +133,7 @@ from .api import (
     list_access_policies,
     list_agent_sessions,
     list_agents,
+    list_cloud_tenancies,
     list_code_repository_base_images,
     list_code_repository_images,
     list_code_repository_job_runs,
@@ -139,12 +141,16 @@ from .api import (
     list_code_repository_resources,
     list_constants,
     list_github_organizations,
+    list_organization_base_images,
     list_organization_team_members,
     list_organization_teams,
+    list_platform_base_images,
     list_secrets,
     logout_cli_session,
     refresh_access,
+    register_organization_base_image,
     remove_code_repository_labels,
+    remove_organization_base_image,
     remove_organization_team_member,
     repo_name_from_git_url,
     resolve_code_repository,
@@ -153,6 +159,7 @@ from .api import (
     search_code_repositories,
     semantic_search_agents,
     send_agent_session_a2a_message,
+    update_cloud_tenancy_images,
     update_code_repository_job_scheduled_command_args,
     update_organization_team,
     validate_code_repository_name,
@@ -278,6 +285,21 @@ def _emit_json(payload, *, force: bool = False) -> bool:
     return True
 
 
+BASE_IMAGES_HELP = """Base images your code repositories build on.
+
+Main Sequence publishes base images, and `update` copies their newest versions
+into your Organization's cloud account. Your Organization can also build its
+Python repositories on an image of its own, registered with `register`.
+
+An image of your own needs Linux for amd64 processors, a shell, and Python 3.13
+or newer with pip. Registering runs nothing: the first build made on the image
+checks it. A registered image is one digest, so a new build of your image is
+registered as a new image, and you move the branches to it yourself. A
+repository built on your own image runs whatever that image holds, and needs a
+`requirements.txt` or `pyproject.toml` at its root.
+"""
+
+
 app = typer.Typer(
     help="MainSequence CLI (login + code-repository operations)",
     cls=MainSequenceGroup,
@@ -319,6 +341,10 @@ code_repository_jobs_access_group = typer.Typer(
     help="Who has access to a Job: its policies", no_args_is_help=True
 )
 code_repository_job_runs_group = typer.Typer(help="CodeRepository job run commands")
+base_images_group = typer.Typer(
+    help=BASE_IMAGES_HELP,
+    no_args_is_help=True,
+)
 settings = typer.Typer(help="Settings (base folder, backend, etc.)")
 sdk = typer.Typer(help="SDK utilities (latest version, status)")
 skills = typer.Typer(help="Installed scaffold skill commands")
@@ -350,6 +376,7 @@ code_repository.add_typer(code_repository_images_group, name="images")
 code_repository.add_typer(code_repository_jobs_group, name="jobs")
 code_repository_jobs_group.add_typer(code_repository_jobs_access_group, name="access")
 code_repository_jobs_group.add_typer(code_repository_job_runs_group, name="runs")
+app.add_typer(base_images_group, name="base-images")
 app.add_typer(settings, name="settings")
 app.add_typer(sdk, name="sdk")
 
@@ -5404,6 +5431,381 @@ def secrets_access_explain_cmd(
         user_uid=user_uid,
         timeout=timeout,
     )
+
+
+# ---------- Base images group ----------
+
+
+def _format_cloud_tenancy_label(tenancy: dict[str, object]) -> str:
+    return str(tenancy.get("display_name") or tenancy.get("name") or tenancy.get("uid") or "-")
+
+
+def _format_platform_base_image_update(image: dict[str, object]) -> str:
+    update_status = str(image.get("update_status") or "")
+    if update_status == "pending":
+        return "Update pending"
+    if update_status == "running":
+        return "Update running"
+    if update_status == "failed":
+        detail = str(image.get("update_error") or "").strip()
+        return f"Update failed: {detail}" if detail else "Update failed"
+    if image.get("update_available") is True:
+        return "Update available"
+    if image.get("update_available") is False and image.get("tenancy_version"):
+        return "Up to date"
+    return "-"
+
+
+def _format_organization_base_image_status(image: dict[str, object]) -> str:
+    check_status = str(image.get("check_status") or "")
+    if check_status == "pending":
+        return "Not built on yet"
+    if check_status == "ready":
+        return "Ready"
+    if check_status == "failed":
+        detail = str(image.get("check_detail") or "").strip()
+        return f"Failed: {detail}" if detail else "Failed"
+    return check_status or "-"
+
+
+def _format_organization_base_image_preview(image: dict[str, object]) -> list[tuple[str, str]]:
+    return [
+        ("UID", str(image.get("uid") or "-")),
+        ("Title", str(image.get("title") or "-")),
+        ("Image", str(image.get("image") or "-")),
+        ("Digest", str(image.get("digest") or "-")),
+        ("Status", _format_organization_base_image_status(image)),
+    ]
+
+
+def _base_images_list_impl(*, timeout: int | None) -> None:
+    _require_login()
+
+    try:
+        platform_images = list_platform_base_images(timeout=timeout)
+        organization_images = list_organization_base_images(timeout=timeout)
+    except ApiError as e:
+        error(f"Base images fetch failed: {e}")
+        raise typer.Exit(1) from e
+
+    if _emit_json({"main_sequence": platform_images, "organization": organization_images}):
+        return
+
+    if platform_images:
+        print_table(
+            "Main Sequence",
+            ["UID", "Title", "Type", "Version", "In your cloud account", "Update"],
+            [
+                [
+                    str(image.get("uid") or "-"),
+                    str(image.get("title") or "-"),
+                    str(image.get("code_repository_type") or "-"),
+                    str(image.get("version") or "-"),
+                    str(image.get("tenancy_version") or "-"),
+                    _format_platform_base_image_update(image),
+                ]
+                for image in platform_images
+            ],
+        )
+    else:
+        info("Main Sequence: no base images.")
+
+    if organization_images:
+        print_table(
+            "Your Organization",
+            ["UID", "Title", "Image", "Status"],
+            [
+                [
+                    str(image.get("uid") or "-"),
+                    str(image.get("title") or "-"),
+                    str(image.get("image") or "-"),
+                    _format_organization_base_image_status(image),
+                ]
+                for image in organization_images
+            ],
+        )
+    else:
+        info("Your Organization: no base images registered.")
+    info(
+        f"Total base images: {len(platform_images)} of Main Sequence, "
+        f"{len(organization_images)} of your Organization"
+    )
+
+
+def _base_images_update_impl(
+    *,
+    cloud_uid: str | None,
+    branch_uids: list[str] | None,
+    timeout: int | None,
+) -> None:
+    _require_login()
+
+    named_branch_uids = list(
+        dict.fromkeys(uid.strip() for uid in (branch_uids or []) if uid.strip())
+    )
+    target_uid = (cloud_uid or "").strip()
+    if not target_uid:
+        try:
+            tenancies = list_cloud_tenancies(timeout=timeout)
+        except ApiError as e:
+            error(f"Cloud accounts fetch failed: {e}")
+            raise typer.Exit(1) from e
+
+        if not tenancies:
+            error("Your Organization has no cloud account.")
+            raise typer.Exit(1)
+        if len(tenancies) > 1:
+            lines = "\n".join(
+                f"  {tenancy.get('uid') or '-'}  {_format_cloud_tenancy_label(tenancy)} "
+                f"({tenancy.get('provider') or '-'}, {tenancy.get('status') or '-'})"
+                for tenancy in tenancies
+            )
+            error(
+                f"Your Organization has {len(tenancies)} cloud accounts. "
+                f"Pass --cloud <UID> with one of:\n{lines}"
+            )
+            raise typer.Exit(1)
+        target_uid = str(tenancies[0].get("uid") or "").strip()
+        if not target_uid:
+            error("The cloud account has no UID.")
+            raise typer.Exit(1)
+
+    try:
+        update = update_cloud_tenancy_images(
+            target_uid,
+            branch_uids=named_branch_uids,
+            timeout=timeout,
+        )
+    except ApiError as e:
+        error(f"Base images update failed: {e}")
+        raise typer.Exit(1) from e
+
+    if _emit_json({**update, "branch_uids": named_branch_uids}):
+        return
+
+    tenancy = update.get("cloud_tenancy")
+    label = _format_cloud_tenancy_label(tenancy) if isinstance(tenancy, dict) else target_uid
+    if update.get("started"):
+        success(f"Copying the newest Main Sequence base images into {label}.")
+        info("Nothing is rebuilt or redeployed. `mainsequence base-images list` shows the copy.")
+    else:
+        info(f"{label} already holds the newest Main Sequence base images: nothing to copy.")
+    if named_branch_uids:
+        info(
+            "Branches that build on the newest version from their next build: "
+            f"{', '.join(named_branch_uids)}"
+        )
+
+
+def _base_images_register_impl(
+    *,
+    image: str,
+    title: str,
+    description: str,
+    timeout: int | None,
+) -> None:
+    _require_login()
+
+    image_address = (image or "").strip()
+    if not image_address:
+        error("The image's address is required.")
+        raise typer.Exit(1)
+    image_title = (title or "").strip()
+    if not image_title:
+        error("A title is required.")
+        raise typer.Exit(1)
+
+    try:
+        registered = register_organization_base_image(
+            image=image_address,
+            title=image_title,
+            description=description or "",
+            timeout=timeout,
+        )
+    except ApiError as e:
+        error(f"Base image registration failed: {e}")
+        raise typer.Exit(1) from e
+
+    if _emit_json(registered):
+        return
+
+    success(f"Base image registered: {image_title}")
+    print_kv("Registered Base Image", _format_organization_base_image_preview(registered))
+    info("Nothing ran on the image. The first build made on it checks it.")
+
+
+def _base_images_remove_impl(
+    *,
+    image_uid: str,
+    yes: bool,
+    timeout: int | None,
+) -> None:
+    _require_login()
+
+    try:
+        image = get_organization_base_image(image_uid, timeout=timeout)
+    except ApiError as e:
+        error(f"Base image fetch failed: {e}")
+        raise typer.Exit(1) from e
+
+    # With --yes and --json nothing is asked, so the output stays the JSON alone.
+    if not (yes and _json_output_enabled()):
+        _confirm_delete_action(
+            preview_title="Base Image Remove Preview",
+            preview_items=_format_organization_base_image_preview(image),
+            prompt_text=f"Remove base image {image_uid} from the platform?",
+            yes=yes,
+        )
+
+    try:
+        remove_organization_base_image(image_uid, timeout=timeout)
+    except ApiError as e:
+        error(f"Base image removal failed: {e}")
+        raise typer.Exit(1) from e
+
+    if _emit_json(image):
+        return
+
+    success(f"Base image removed: uid={image_uid}")
+    info("It stays in your registry, and what was built on it keeps running.")
+
+
+@base_images_group.command("list")
+def base_images_list_cmd(
+    timeout: int | None = typer.Option(None, "--timeout", help="Request timeout in seconds"),
+):
+    """
+    List the base images your code repositories can build on.
+
+    Prints two groups. "Main Sequence" has the base images the platform
+    publishes, of every repository type: the newest published version, the
+    version your Organization's cloud account holds, and whether an update can
+    be copied with `update`. "Your Organization" has the images your
+    Organization registered with `register`, each with its state: "Not built on
+    yet" until a build is made on it, then "Ready", or "Failed" with the reason.
+
+    Uses SDK client `CodeRepositoryBaseImage.filter()` and
+    `OrganizationBaseImage.filter()` as the single source of truth.
+
+    Examples
+    --------
+    ```bash
+    mainsequence base-images list
+    mainsequence base-images list --json
+    ```
+    """
+    _base_images_list_impl(timeout=timeout)
+
+
+@base_images_group.command("update")
+def base_images_update_cmd(
+    cloud_uid: str | None = typer.Option(
+        None,
+        "--cloud",
+        metavar="UID",
+        help="UID of the cloud account to update. Needed when your Organization has several.",
+    ),
+    branch_uids: list[str] | None = typer.Option(
+        None,
+        "--branch",
+        metavar="UID",
+        help="UID of a branch that builds on the new version from its next build. Repeatable.",
+    ),
+    timeout: int | None = typer.Option(None, "--timeout", help="Request timeout in seconds"),
+):
+    """
+    Copy the newest Main Sequence base images into your Organization's cloud account.
+
+    Copies the newest published version of every base image the platform
+    publishes. Nothing is rebuilt or redeployed. A branch named with `--branch`
+    builds on the new version from its next build; every other branch keeps
+    the version it builds on.
+
+    When your Organization has one cloud account, it is used. When it has
+    several, the command lists them and asks for `--cloud`. The cloud account
+    has to be active; otherwise the platform refuses and the command prints its
+    message. It needs the cloud-tenancies.operate action.
+
+    Examples
+    --------
+    ```bash
+    mainsequence base-images update
+    mainsequence base-images update --branch <BRANCH_UID> --branch <OTHER_BRANCH_UID>
+    mainsequence base-images update --cloud <CLOUD_ACCOUNT_UID> --json
+    ```
+    """
+    _base_images_update_impl(cloud_uid=cloud_uid, branch_uids=branch_uids, timeout=timeout)
+
+
+@base_images_group.command("register")
+def base_images_register_cmd(
+    image: str = typer.Argument(
+        ...,
+        metavar="IMAGE",
+        help=(
+            "The image's address in the registry of your Organization's cloud account, "
+            "with a tag or a digest."
+        ),
+    ),
+    title: str = typer.Option(..., "--title", help="Name to show for the image."),
+    description: str = typer.Option("", "--description", help="What the image is for."),
+    timeout: int | None = typer.Option(None, "--timeout", help="Request timeout in seconds"),
+):
+    """
+    Register an image of your Organization's own as a base image.
+
+    Your Organization can build its Python repositories on an image of its own.
+    The image needs Linux for amd64 processors, a shell, and Python 3.13 or
+    newer with pip. Registering runs nothing: the platform reads the image in
+    your registry, which can take several seconds, and the first build made on
+    the image checks it.
+
+    A registered image is one digest. A new build of your image is registered
+    as a new image, and you move the branches to it yourself. A repository
+    built on your own image runs whatever that image holds, and needs a
+    requirements.txt or pyproject.toml at its root.
+
+    When the platform refuses the image, the command prints its reason. It
+    needs the cloud-tenancies.manage_base_images action, which Organization
+    administrators hold.
+
+    Examples
+    --------
+    ```bash
+    mainsequence base-images register <REGISTRY>/<REPOSITORY>:<TAG> --title "Research Python 3.13"
+    mainsequence base-images register <REGISTRY>/<REPOSITORY>@sha256:<DIGEST> --title "Research Python 3.13" --description "With the vendor's drivers"
+    ```
+    """
+    _base_images_register_impl(
+        image=image,
+        title=title,
+        description=description,
+        timeout=timeout,
+    )
+
+
+@base_images_group.command("remove")
+def base_images_remove_cmd(
+    image_uid: str = typer.Argument(..., help="UID of the registered base image."),
+    yes: bool = typer.Option(False, "--yes", help="Remove without confirmation."),
+    timeout: int | None = typer.Option(None, "--timeout", help="Request timeout in seconds"),
+):
+    """
+    Remove one of your Organization's own base images from the platform.
+
+    Removing takes the image off the platform only: it stays in your registry,
+    and what was built on it keeps running. The command reads the image first,
+    for the preview, and asks for confirmation. The platform refuses while
+    branches build on the image, and the command prints its reason.
+
+    Examples
+    --------
+    ```bash
+    mainsequence base-images remove <BASE_IMAGE_UID>
+    mainsequence base-images remove <BASE_IMAGE_UID> --yes
+    ```
+    """
+    _base_images_remove_impl(image_uid=image_uid, yes=yes, timeout=timeout)
 
 
 # ---------- CodeRepository group ----------
