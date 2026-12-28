@@ -189,11 +189,32 @@ def test_a_local_browser_origin_alone_gets_cors(monkeypatch):
     assert "access-control-allow-origin" not in other.headers
 
 
-def test_a_hosted_application_without_the_platform_settings_fails_at_install(signed, monkeypatch):
+def test_a_hosted_application_without_the_platform_settings_installs(signed, monkeypatch):
+    """Only the hosted markers, as an application's own tests set them."""
     monkeypatch.setenv("APP_NAME", RELEASE)
+    token, _, _ = signed
+    proof = {ASSERTION_HEADER: token()}
+
+    with TestClient(_application()) as client:
+        health = client.get(HEALTH)
+        answer = client.get("/me", headers={**proof, "Origin": ALLOWED})
+        # No origin is allowed, so every browser WebSocket is refused.
+        with pytest.raises(WebSocketDenialResponse) as refused:
+            with client.websocket_connect("/ws", headers={**proof, "Origin": ALLOWED}):
+                pass
+
+    assert health.status_code == 200
+    assert answer.json() == {"uid": USER}
+    assert "access-control-allow-origin" not in answer.headers
+    assert refused.value.status_code == 403
+
+
+def test_an_invalid_platform_setting_fails_at_install(signed, monkeypatch):
+    monkeypatch.setenv("APP_NAME", RELEASE)
+    monkeypatch.setenv("FASTAPI_CORS_ALLOW_ORIGINS", "*")
     app = FastAPI()
 
-    with pytest.raises(RuntimeError, match="FASTAPI_WEBSOCKET"):
+    with pytest.raises(RuntimeError, match="FASTAPI_CORS_ALLOW_ORIGINS"):
         install_request_identity(app)
     # Nothing was installed: the call can be repeated once the settings are there.
     assert getattr(app.state, "mainsequence_request_identity", None) is None

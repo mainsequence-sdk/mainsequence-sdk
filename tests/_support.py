@@ -46,12 +46,8 @@ def jwt_with_expiry(expiry: int | None) -> str:
 
 
 def platform_runtime_settings(cors_allow_origins: str = "") -> dict[str, str]:
-    """The WebSocket and CORS settings the platform gives every hosted application."""
+    """The CORS and WebSocket settings the runtime layers read in a hosted application."""
     return {
         "FASTAPI_CORS_ALLOW_ORIGINS": cors_allow_origins,
-        "FASTAPI_WEBSOCKET_PING_INTERVAL_SECONDS": "20",
-        "FASTAPI_WEBSOCKET_PING_TIMEOUT_SECONDS": "20",
-        "FASTAPI_WEBSOCKET_MAX_MESSAGE_BYTES": "16777216",
-        "FASTAPI_WEBSOCKET_PER_MESSAGE_DEFLATE": "false",
         "FASTAPI_WEBSOCKET_AUTH_SUBPROTOCOL_PREFIX": "mainsequence.ws-ticket.",
     }

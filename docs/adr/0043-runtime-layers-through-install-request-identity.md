@@ -7,6 +7,13 @@ Status: Accepted 2026-12-27, by the owner's decision that the client's
 `main.py` does not change, and implemented in the SDK for 9.0.54; see
 [What was built](#what-was-built).
 
+Amended 2026-12-28: no runtime setting is required, and the four limits of
+the server are no longer read. Section 3 first said that a deployed
+application without the six settings fails when `install_request_identity`
+runs. An application that builds its app with only the deployment's identity
+variables set, as its own tests do, then failed at that line. Section 3 and
+[What was built](#what-was-built) are edited.
+
 Owners: Main Sequence SDK maintainers.
 
 Related: [ADR-0036](0036-request-scoped-logged-user.md) (the request-scoped
@@ -87,21 +94,24 @@ Nothing in its code. The same `main.py` gets:
   the request's span named in `scope["state"]`, which the SDK adopts as the
   current span (ADR 0042).
 
-In a deployment the platform sets the six runtime settings
-(`FASTAPI_CORS_ALLOW_ORIGINS` and the five `FASTAPI_WEBSOCKET_*` variables). A
-hosted application without them, or with an invalid one, now fails when
-`install_request_identity` runs, as it failed when the launcher started.
+The layers read two settings, `FASTAPI_CORS_ALLOW_ORIGINS` and
+`FASTAPI_WEBSOCKET_AUTH_SUBPROTOCOL_PREFIX`, which the platform sets in a
+deployment. Neither is required, in a deployment or on a developer's computer.
+One that is set and invalid makes `install_request_identity` raise.
 
-On a developer's computer the behaviour is the same, except that none of the
-six is required there:
-
-- With none set, the CORS layer and the WebSocket check are left out, and the
-  health answer and the request log stay.
-- With only `FASTAPI_CORS_ALLOW_ORIGINS` set, for example to try a browser
-  client, the CORS layer and the WebSocket check are installed for those
+- The CORS layer is installed when the origin list is not empty.
+- The WebSocket check is installed when the origin list is not empty or the
+  application is deployed. A deployed application without an origin list
+  refuses every WebSocket a browser opens. A missing setting never allows
+  more.
+- On a developer's computer with nothing set, both are left out, and the
+  health answer and the request log stay. With `FASTAPI_CORS_ALLOW_ORIGINS`
+  set, for example to try a browser client, both are installed for those
   origins, with the platform's reserved subprotocol prefix.
-- The four WebSocket server limits are optional as a group: setting some of
-  them and not the others makes the call raise.
+
+The launcher also read four limits of the server it started (WebSocket ping
+interval and timeout, largest message, message compression). The SDK starts
+no server and does not read them; they are the server's own settings.
 
 ### 4. What the SDK no longer relies on being added from outside
 
@@ -146,8 +156,8 @@ runtime layers run inside them, around the application's stack:
 
 ## What was built
 
-- `pyproject.toml` declares `mainsequence-runtime>=0.1.0.dev3`; `uv.lock` and
-  `requirements.txt` carry `mainsequence-runtime 0.1.0.dev3` and `starlette`,
+- `pyproject.toml` declares `mainsequence-runtime>=0.1.0.dev5`; `uv.lock` and
+  `requirements.txt` carry `mainsequence-runtime 0.1.0.dev5` and `starlette`,
   `anyio` with it.
 - `mainsequence/server/fastapi.py`: `install_request_identity` calls
   `install_runtime_layers(app)` as in section 2, and its docstring says what
@@ -161,14 +171,24 @@ runtime layers run inside them, around the application's stack:
   after the call does not hide the health answer; local mode with none of the
   settings installs and serves; locally, `FASTAPI_CORS_ALLOW_ORIGINS` alone
   gives the CORS header to that origin and not to another one; a hosted
-  application without the settings fails at install and is left untouched; an
+  application with only its identity variables set installs, serves, and
+  refuses a browser WebSocket; an invalid setting fails at install and leaves
+  the application untouched; an
   application wrapped as the launcher wraps it keeps working, with one CORS
   header.
 - `tests/test_platform_trace.py`: the request's span is the one on its
   request-log line, with and without a wrapping launcher.
-- `tests/test_fastapi_mcp.py`: the hosted test sets all six settings, as the
+- `tests/test_fastapi_mcp.py`: the hosted test sets the two settings, as the
   platform does.
 
-Not verified: no application was deployed with this change, and the launcher
-itself was not run; its behaviour in [section 5](#5-an-application-the-launcher-still-wraps)
-is a stand-in in a test and a reading of what it does.
+Run on a developer's computer on 2026-12-28, with one application that calls
+`install_request_identity(app)` and the deployment's variables set:
+
+- Under the launcher itself: it starts, the health path answers `200`, a
+  request without a caller gets `401` with the CORS header of an allowed
+  origin, a preflight is answered, and each request is logged twice, as
+  [section 5](#5-an-application-the-launcher-still-wraps) says.
+- Started directly with `python -m uvicorn`, without the launcher: the same
+  answers, and each request is logged once.
+
+Not verified: no application was deployed with this change.

@@ -467,7 +467,7 @@ def test_a_tool_call_leaves_no_identity_behind(signed, ending):
 def test_endpoint_declines_streams_sessions_and_foreign_origins(signed, monkeypatch):
     token, _, _ = signed
     monkeypatch.setenv("FASTAPI_PUBLIC_BASE_URL", "https://prices.example.test/")
-    # A hosted application gets all of the platform's runtime settings (ADR 0043).
+    # A hosted application gets the platform's runtime settings (ADR 0043).
     for name, value in platform_runtime_settings(
         "https://app.example.test, https://*.tenant.example.test"
     ).items():

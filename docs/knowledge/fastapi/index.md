@@ -158,23 +158,27 @@ call: a host check, an authentication middleware or an error handler cannot
 block the health answer, hide a request from the log, or answer without CORS
 headers.
 
-The allowed origins and the WebSocket settings come from six variables the
-platform sets on every deployment: `FASTAPI_CORS_ALLOW_ORIGINS`,
-`FASTAPI_WEBSOCKET_PING_INTERVAL_SECONDS`,
-`FASTAPI_WEBSOCKET_PING_TIMEOUT_SECONDS`, `FASTAPI_WEBSOCKET_MAX_MESSAGE_BYTES`,
-`FASTAPI_WEBSOCKET_PER_MESSAGE_DEFLATE` and
-`FASTAPI_WEBSOCKET_AUTH_SUBPROTOCOL_PREFIX`. In a deployment a missing or
-invalid one makes `install_request_identity` raise, and the application does
-not start.
+The allowed origins and the reserved WebSocket subprotocol prefix come from
+two variables the platform sets on every deployment:
+`FASTAPI_CORS_ALLOW_ORIGINS` and `FASTAPI_WEBSOCKET_AUTH_SUBPROTOCOL_PREFIX`.
+Neither is required. One that is set and invalid makes
+`install_request_identity` raise, and the application does not start.
 
-On a developer's computer none of them is required. With none set, the CORS
-headers and the WebSocket check are left out, and the health answer and the
-request log stay. Setting only `FASTAPI_CORS_ALLOW_ORIGINS`, for example to
-try a browser client (see [Local development](#local-development)), adds the
-CORS headers and the WebSocket check for those origins; the reserved
-subprotocol prefix is then the platform's own. The four WebSocket server
-limits are optional there, but only together: setting some of them and not
-the others makes the call raise.
+- The CORS headers are added when the origin list is not empty.
+- The WebSocket check runs when the origin list is not empty, or when the
+  application is deployed. A deployed application without an origin list
+  refuses every WebSocket a browser opens.
+- On a developer's computer with nothing set, both are left out, and the
+  health answer and the request log stay. Setting
+  `FASTAPI_CORS_ALLOW_ORIGINS`, for example to try a browser client (see
+  [Local development](#local-development)), adds the CORS headers and the
+  WebSocket check for those origins.
+
+An application built with only the deployment's identity variables set, as in
+its own tests, installs and serves.
+
+The limits of the server that runs the application (WebSocket ping, largest
+message) are the server's own settings. The SDK does not read them.
 
 Nothing changes in the application's code. See
 [ADR 0043](../../adr/0043-runtime-layers-through-install-request-identity.md).

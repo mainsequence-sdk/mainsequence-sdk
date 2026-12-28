@@ -814,7 +814,7 @@ requires-dist = [
     { name = "click", specifier = ">=8.3.3" },
     { name = "concurrent-log-handler" },
     { name = "keyring", specifier = ">=25.7.0,<26" },
-    { name = "mainsequence-runtime", specifier = ">=0.1.0.dev3" },
+    { name = "mainsequence-runtime", specifier = ">=0.1.0.dev5" },
     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=2.3,<3" },
     { name = "opentelemetry-api", specifier = ">=1.45.2" },
     { name = "opentelemetry-exporter-otlp" },
@@ -859,15 +859,15 @@ dev = [
 
 [[package]]
 name = "mainsequence-runtime"
-version = "0.1.0.dev3"
+version = "0.1.0.dev5"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "starlette" },
     { name = "structlog" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/e4/c2/c322781bc8dd1b913f1c6a63a4700d1e8e92066a5faf4782fa97695094f8/mainsequence_runtime-0.1.0.dev3.tar.gz", hash = "sha256:24aadfc89b7fc6dad832c3f06e161a68a0776e745ea56b2fa2f4105b8be9af99", size = 23484, upload-time = "2026-12-27T21:37:19.869Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/75/43/3a128718a02954ee4731a33694f25e86593bd04fe62f4e106427e589e83b/mainsequence_runtime-0.1.0.dev5.tar.gz", hash = "sha256:be90675235ee4066752405171b697a490855ecd12841778e06d8b424c26508f6", size = 21869, upload-time = "2026-12-28T09:33:01.911Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/04/26/4d52aefdd3d2cefb22b0a6327e2f1e460f67c31c45cdc239c018bb836ad3/mainsequence_runtime-0.1.0.dev3-py3-none-any.whl", hash = "sha256:03a6e69c7bd91f112cc5f555bf2851ecbe85a476767582f7d1f016589129cd71", size = 28312, upload-time = "2026-12-27T21:37:18.915Z" },
+    { url = "https://files.pythonhosted.org/packages/a8/bb/2d8466b2d92b307460166cc4a200ace6a61ce04204efa498b47668abbf07/mainsequence_runtime-0.1.0.dev5-py3-none-any.whl", hash = "sha256:6aefab1fef4774c872a8c5cc2f72fd8dc37898ac880ceb1764d2933e67ce66d6", size = 26555, upload-time = "2026-12-28T09:33:00.883Z" },
 ]
 
 [[package]]

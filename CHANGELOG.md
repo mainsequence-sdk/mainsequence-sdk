@@ -9,7 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 **`install_request_identity(app)` also installs the platform's runtime layers (ADR 0043).** The
 platform launcher that wrapped every FastAPI application from the outside is being removed, and
 the line clients already write takes over what it added, through the new run-time dependency
-`mainsequence-runtime>=0.1.0.dev3`:
+`mainsequence-runtime>=0.1.0.dev5`:
 
 - `GET /ms-health-deployment` answers `200` with `{"status": "ready"}` once the application has
   started, and `503` before that or after it stops, before the caller check and before any
@@ -25,12 +25,14 @@ The layers stay outside every middleware the application adds, before or after t
 application's code does not change, and the call's arguments, the identity middleware, the
 `app.state.mainsequence_request_identity` declaration and the existing errors are unchanged.
 
-In a deployment, a missing or invalid `FASTAPI_CORS_ALLOW_ORIGINS` or `FASTAPI_WEBSOCKET_*`
-setting now makes `install_request_identity` raise. On a developer's computer none of them is
-required: with none set, the CORS headers and the WebSocket check are left out and the health
-answer and the request log stay; with only `FASTAPI_CORS_ALLOW_ORIGINS` set, CORS and the
-WebSocket check apply to those origins. The four WebSocket server limits are optional there as a
-group; setting only some of them raises. An application the platform launcher still
+The layers read two settings, `FASTAPI_CORS_ALLOW_ORIGINS` and
+`FASTAPI_WEBSOCKET_AUTH_SUBPROTOCOL_PREFIX`. Neither is required, in a deployment or on a
+developer's computer; one that is set and invalid makes `install_request_identity` raise. The
+CORS headers are added when the origin list is not empty. The WebSocket check runs when the list
+is not empty or the application is deployed, so a deployed application without an origin list
+refuses every browser WebSocket. With nothing set on a developer's computer, both are left out and
+the health answer and the request log stay. The server's own limits (WebSocket ping, largest
+message) are not read by the SDK. An application the platform launcher still
 wraps keeps working; its requests are logged once by the launcher and once by the runtime layers.
 
 **Documentation.** ADR 0036 and the FastAPI guide name the platform's parts by what they do, the
