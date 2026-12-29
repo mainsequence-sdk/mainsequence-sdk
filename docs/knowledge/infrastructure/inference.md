@@ -237,7 +237,7 @@ client = InferenceClient(organization_environment_uid="<authorized-environment-u
 key = str(uuid4())  # Persist this with the document before sending.
 result = client.complete(
     provider="<provider>",
-    model="<model>",  # Select a model in your catalog that reads PDFs.
+    model="<model>",  # An available model that reads PDFs: the choice is yours.
     messages=[
         {
             "role": "system",
@@ -270,41 +270,32 @@ platform's reason.
 
 ### What the platform decides
 
-The platform decides which PDFs it accepts and which models read them. The
-client keeps no copy of these rules and checks none of them: it has no limit on
-pages, size or the number of PDFs, and no list of models. It sends the request
-as you built it, once, and a request the platform refuses raises
-`BadRequestError` (HTTP 400). The error's message holds the platform's reason,
-and `error.payload` holds the platform's answer, which names the field it
-refuses. Correct the request before sending it again.
+The platform decides which PDFs it accepts. The client keeps no copy of these
+rules and checks none of them: it has no limit on pages, size or the number of
+PDFs. It sends the request as you built it, once, and a request the platform
+refuses raises `BadRequestError` (HTTP 400). The error's message holds the
+platform's reason, and `error.payload` holds the platform's answer, which names
+the field it refuses. Correct the request before sending it again.
 
 The limits on pages, on size and on the number of PDFs in a request are in the
 platform's API description of the completions request, on the `content` of a
 message. This guide does not repeat them.
 
-### Which models read PDFs
+### The model is your choice
 
-The platform's model catalog, `GET /api/v1/model-providers/`, says it for each
-model it lists: the model's entry has a boolean, `pdf_input`, that is true when
-a request may send that model a PDF. It is a field of its own, apart from the
-entry's `input`, which lists `text` and `image`: a model that accepts images
-does not for that reason read PDFs. The catalog does not list every provider,
-so a model that is not in it cannot be looked up this way.
+You choose a model that reads PDFs. Nothing checks that choice before the model
+is called: the client holds no list of models, and the platform does not check
+that the model you name reads PDFs. When the model's provider refuses the
+document, the call fails with the provider's refusal, through the client's
+existing error handling.
 
-This SDK has no call that reads the catalog, and it holds no list of models.
-Look the model up where your application selects it, before sending. A PDF sent
-to a model whose catalog entry does not have the field true is refused before
-any model is called, and the refusal is raised as `BadRequestError` with the
-platform's reason.
-
-### A model that does not read PDFs
+<!-- PENDING (#307): which error the client raises, and with which status, when the model's provider refuses the PDF. Not named here until the endpoint's answer for that case is known. -->
 
 For a model that does not read PDFs, rendered pages remain the way: render the
 pages to images yourself and send them as image parts, as in
 [Text and image parts](#text-and-image-parts). You make that choice before
-sending, when you select the model. The client sends a PDF part to whichever
-model you name. It never turns a PDF into images, and it never sends a refused
-PDF again in another form.
+sending, when you select the model. The client never turns a PDF into images,
+and it never sends a refused PDF again in another form.
 
 ### What a result holds for a PDF
 

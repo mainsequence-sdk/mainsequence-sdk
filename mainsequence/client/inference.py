@@ -80,9 +80,9 @@ def inference_pdf_part(
     Give the PDF as ``data``, its bytes, or as ``path``, a file to read. The
     bytes are sent as they are, in standard base64, with the media type
     ``application/pdf``, whatever the file is named. The file is not opened as
-    a PDF: its pages, its size, whether it is a PDF at all and whether the
-    selected model reads PDFs are decided by the platform, not here. No error
-    raised here holds the PDF's bytes.
+    a PDF: its pages, its size and whether it is a PDF at all are decided by
+    the platform, not here. Choosing a model that reads PDFs is the caller's:
+    nothing here checks it. No error raised here holds the PDF's bytes.
     """
     return _file_part("document", "PDF", data, path, "application/pdf")
 
@@ -137,8 +137,8 @@ class InferenceClient:
     :func:`inference_image_part` builds and the PDF part that
     :func:`inference_pdf_part` builds. The parts are sent in the order given.
     The platform decides which media types it accepts, how many images and
-    PDFs, how large and how long, and which models read them; this client
-    checks none of that.
+    PDFs, how large and how long; this client checks none of that, and does
+    not check that the selected model reads them.
     """
 
     def __init__(self, *, organization_environment_uid: str | UUID | None = None):

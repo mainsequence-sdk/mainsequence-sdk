@@ -16,12 +16,13 @@ reads PDFs takes the original file in one request, with or without `response_sch
   bytes with `inference_pdf_part(data)` or from a file with `inference_pdf_part(path="report.pdf")`.
   The media type is always `application/pdf`, whatever the file is named. The helper does not open
   the PDF.
-- The client checks no page count, size or number of PDFs and holds no list of models. The
-  platform decides them, and a request it refuses raises `BadRequestError` with the platform's
-  reason, after one request. The limits are in the platform's API description of the completions
-  request.
-- The platform's model catalog says for each model it lists whether the model reads PDFs; the
-  guide names the field. A PDF sent to a model that does not is refused before any model call.
+- The client checks no page count, size or number of PDFs. The platform decides them, and a
+  request it refuses raises `BadRequestError` with the platform's reason, after one request. The
+  limits are in the platform's API description of the completions request.
+- The caller chooses a model that reads PDFs: the client holds no list of models, and the
+  platform does not check that the named model reads PDFs. When the model's provider refuses
+  the document, the call fails with the provider's refusal through the client's existing error
+  handling.
 - A result's `input`, and every later read of the request, holds the PDF as its description,
   `{"type": "document", "media_type": "application/pdf", "bytes": ..., "sha256": ...}`, never its
   data.

@@ -206,7 +206,7 @@ def with_page(value_type):
 
 
 def read_report(client, pdf_path, *, provider, model, idempotency_key):
-    # provider/model: an available catalog selection that reads PDFs.
+    # provider/model: an available selection. The caller chooses a model that reads PDFs.
     return client.complete(
         provider=provider,
         model=model,
@@ -240,22 +240,20 @@ def read_report(client, pdf_path, *, provider, model, idempotency_key):
   open the PDF, count its pages or measure it.
 - Ask for the page of each value in `response_schema`, as above, when the
   answer must be checked against the file.
-- The platform decides which PDFs it accepts and which models read them. The
-  limits on pages, on size and on the number of PDFs are in the platform's API
-  description of the completions request. The client has no page, size or count
-  limit and no model list, and application code should not hard-code a copy of
-  those rules in front of the call. A request the platform refuses raises
-  `BadRequestError` (HTTP 400) with the platform's reason; `error.payload`
-  names the refused field. Report that reason and correct the request; do not
-  send it again unchanged.
-- Which models read PDFs is in the platform's model catalog,
-  `GET /api/v1/model-providers/`: a model's entry has the boolean `pdf_input`,
-  apart from its `input`, which lists `text` and `image`. A model that accepts
-  images does not for that reason read PDFs. The SDK has no call that reads the
-  catalog, and the catalog does not list every provider, so do not assume a
-  model can be looked up there and do not write a list of model names into
-  application code. A PDF sent to a model whose entry does not have the field
-  true is refused before any model call, with the reason.
+- The platform decides which PDFs it accepts. The limits on pages, on size and
+  on the number of PDFs are in the platform's API description of the
+  completions request. The client has no page, size or count limit, and
+  application code should not hard-code a copy of those rules in front of the
+  call. A request the platform refuses raises `BadRequestError` (HTTP 400) with
+  the platform's reason; `error.payload` names the refused field. Report that
+  reason and correct the request; do not send it again unchanged.
+- The caller chooses a model that reads PDFs. Nothing checks that choice before
+  the model is called: the client holds no list of models, and the platform
+  does not check that the named model reads PDFs. When the model's provider
+  refuses the document, the call fails with the provider's refusal, through the
+  client's existing error handling. Report it as it is; do not pick another
+  model on your own.
+  <!-- PENDING (#307): which error the client raises, and with which status, when the model's provider refuses the PDF. Not named here until the endpoint's answer for that case is known. -->
 - Main Sequence does not keep PDF data. In `result.input`, and in every later
   read of the request or its history, the PDF part is
   `{"type": "document", "media_type": "application/pdf", "bytes": <size>, "sha256": <digest>}`:

@@ -986,15 +986,14 @@ def test_a_pdf_part_reaches_the_endpoint_in_the_order_given_with_a_schema(endpoi
         pytest.param({"messages": [REASON]}, id="request"),
         pytest.param({"messages": [{"content": [{}, {"data": [REASON]}]}]}, id="part"),
         pytest.param({"messages": [{"content": [REASON]}]}, id="message"),
-        pytest.param({"model": REASON}, id="model"),
         pytest.param({"non_field_errors": [REASON]}, id="whole-request"),
     ],
 )
 def test_the_endpoint_decides_about_a_pdf_and_its_refusal_is_raised_with_its_reason(
     endpoint, refusal
 ):
-    # Nothing here is checked by the client: not the number of PDFs, their size, their pages,
-    # whether the bytes are a PDF, or whether the model reads one.
+    # Nothing here is checked by the client: not the number of PDFs, their size, their pages
+    # or whether the bytes are a PDF.
     content = [
         {"type": "text", "text": "Compare the reports."},
         inference.inference_pdf_part(REPORT),
@@ -1007,7 +1006,7 @@ def test_the_endpoint_decides_about_a_pdf_and_its_refusal_is_raised_with_its_rea
         with pytest.raises(BadRequestError) as error:
             inference.InferenceClient().complete(
                 provider="openai",
-                model="a-model-that-reads-no-pdf",
+                model="configured-model",
                 messages=[{"role": "user", "content": content}],
                 response_schema=PAGED_SCHEMA,
                 idempotency_key="stable",
@@ -1159,12 +1158,6 @@ def test_a_result_describes_the_pdf_in_place_of_its_data(transport):
     "content,refusal,reason",
     [
         pytest.param(
-            [pdf_part()],
-            {"model": "This provider and model do not accept PDF input."},
-            "This provider and model do not accept PDF input.",
-            id="a-model-that-reads-no-pdf",
-        ),
-        pytest.param(
             [{"type": "text", "text": "The report:"}, pdf_part(b"not a PDF at all")],
             {"messages": [{"content": [{}, {"data": ["Document data is not a PDF."]}]}]},
             "Document data is not a PDF.",
@@ -1179,7 +1172,7 @@ def test_a_result_describes_the_pdf_in_place_of_its_data(transport):
     ],
 )
 def test_a_refusal_of_a_pdf_request_as_it_is_answered(endpoint, content, refusal, reason):
-    # Answers of the endpoint for three requests this client sends as built. The client knows
+    # Answers of the endpoint for two requests this client sends as built. The client knows
     # none of these rules: it reads the reason from the answer.
     with endpoint(answer_json(400, refusal)) as calls:
         with pytest.raises(BadRequestError) as error:
