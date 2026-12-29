@@ -21,8 +21,8 @@ reads PDFs takes the original file in one request, with or without `response_sch
   limits are in the platform's API description of the completions request.
 - The caller chooses a model that reads PDFs: the client holds no list of models, and the
   platform does not check that the named model reads PDFs. When the model's provider refuses
-  the document, the call fails with the provider's refusal through the client's existing error
-  handling.
+  the document, the call raises `InferenceExecutionError` (502) with the recorded failure, as for
+  any other failure at the provider.
 - A result's `input`, and every later read of the request, holds the PDF as its description,
   `{"type": "document", "media_type": "application/pdf", "bytes": ..., "sha256": ...}`, never its
   data.

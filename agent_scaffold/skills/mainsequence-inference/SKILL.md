@@ -250,10 +250,22 @@ def read_report(client, pdf_path, *, provider, model, idempotency_key):
 - The caller chooses a model that reads PDFs. Nothing checks that choice before
   the model is called: the client holds no list of models, and the platform
   does not check that the named model reads PDFs. When the model's provider
-  refuses the document, the call fails with the provider's refusal, through the
-  client's existing error handling. Report it as it is; do not pick another
-  model on your own.
-  <!-- PENDING (#307): which error the client raises, and with which status, when the model's provider refuses the PDF. Not named here until the endpoint's answer for that case is known. -->
+  refuses the document, `complete()` raises `InferenceExecutionError` with
+  `status_code` 502: `error.result` is the recorded failure, with `status`
+  `failed`, an `error_code` such as `provider_http_400` and a `provider_error`
+  that holds the provider's HTTP status, code, type and parameter, not its
+  message text. A replay with the same key returns that failure without
+  another provider call. Report it as it is; do not pick another model on your
+  own.
+- A provider may accept the request and the model answer without having read
+  the document, so `completed` does not show that the PDF was read. Check the
+  returned pages against the file when the answer matters.
+- OpenRouter accepts a PDF for any model and, for a model without file reading
+  of its own, parses it by default with an OCR engine billed per page to the
+  OpenRouter account. Choose the engine with
+  `provider_options={"plugins": [{"id": "file-parser", "pdf": {"engine": "native"}}]}`
+  and tell the caller about the cost before sending a PDF through OpenRouter
+  without it.
 - Main Sequence does not keep PDF data. In `result.input`, and in every later
   read of the request or its history, the PDF part is
   `{"type": "document", "media_type": "application/pdf", "bytes": <size>, "sha256": <digest>}`:
@@ -264,7 +276,8 @@ def read_report(client, pdf_path, *, provider, model, idempotency_key):
   question"). Decide this before sending, when the model is selected. The
   client never turns a PDF into images and never sends a refused PDF again in
   another form; do not write code that does so after a refusal without the
-  caller asking for it.
+  caller asking for it. Pages sent after a failure are a new request with its
+  own idempotency key.
 - The PDF is part of the envelope. A replay needs the same bytes in the same
   place and the same key, so keep the file you sent; a PDF saved or exported
   again is a changed envelope (409).

@@ -285,17 +285,35 @@ message. This guide does not repeat them.
 
 You choose a model that reads PDFs. Nothing checks that choice before the model
 is called: the client holds no list of models, and the platform does not check
-that the model you name reads PDFs. When the model's provider refuses the
-document, the call fails with the provider's refusal, through the client's
-existing error handling.
+that the model you name reads PDFs.
 
-<!-- PENDING (#307): which error the client raises, and with which status, when the model's provider refuses the PDF. Not named here until the endpoint's answer for that case is known. -->
+When the model's provider refuses the document, the request is recorded as
+failed and `complete()` raises `InferenceExecutionError` with `status_code`
+502, as for any other failure at the provider. `error.result` is the recorded
+result: its `status` is `failed`, its `error_code` names the provider's answer,
+for example `provider_http_400`, and its `provider_error` holds the provider's
+HTTP status and the code, type and parameter the provider gave, not the text of
+its message. Sending the same request with the same key returns that recorded
+failure and does not call the provider again.
+
+A provider may also accept the request, and the model then answers without
+having read the document: a completed result does not show that the PDF was
+read. Asking for the page of each value, as in the example above, gives you
+something to check against the file.
 
 For a model that does not read PDFs, rendered pages remain the way: render the
 pages to images yourself and send them as image parts, as in
 [Text and image parts](#text-and-image-parts). You make that choice before
-sending, when you select the model. The client never turns a PDF into images,
-and it never sends a refused PDF again in another form.
+sending, when you select the model, or after a failure, as a new request with
+its own idempotency key. The client never turns a PDF into images, and it never
+sends a refused PDF again in another form.
+
+OpenRouter accepts a PDF for any model: for a model without file reading of its
+own it parses the PDF itself, by default with an OCR engine that it bills per
+page to the OpenRouter account. To choose the engine, pass for example
+`provider_options={"plugins": [{"id": "file-parser", "pdf": {"engine": "native"}}]}`;
+[OpenRouter's documentation](https://openrouter.ai/docs/features/multimodal/pdfs)
+lists the engines and their prices.
 
 ### What a result holds for a PDF
 

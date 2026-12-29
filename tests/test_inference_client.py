@@ -1188,3 +1188,72 @@ def test_a_refusal_of_a_pdf_request_as_it_is_answered(endpoint, content, refusal
     assert not holds_file_data(str(error.value) + repr(error.value))
     [(_, _, sent)] = calls
     assert json.loads(sent)["messages"][0]["content"] == content
+
+
+def test_a_pdf_the_models_provider_refuses_is_the_recorded_failure_sent_once(endpoint, events):
+    # The client does not know which models read PDFs. A provider that refuses the file is a
+    # recorded failure like any other, and the PDF is not sent again in this form or another.
+    recorded = result(
+        status="failed",
+        error_code="provider_http_400",
+        content_available=True,
+        output=None,
+        provider_error={
+            "http_status": 400,
+            "code": "invalid_value",
+            "type": "invalid_request_error",
+            "param": "input",
+        },
+        input={
+            "provider": "openai",
+            "model": "a-model-that-reads-no-pdf",
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "document",
+                            "media_type": "application/pdf",
+                            "bytes": len(REPORT),
+                            "sha256": hashlib.sha256(REPORT).hexdigest(),
+                        },
+                        {"type": "text", "text": "Give the reference and the total."},
+                    ],
+                }
+            ],
+        },
+    )
+    content = [
+        inference.inference_pdf_part(REPORT),
+        {"type": "text", "text": "Give the reference and the total."},
+    ]
+    with endpoint(answer_json(502, recorded)) as calls:
+        with pytest.raises(inference.InferenceExecutionError) as error:
+            inference.InferenceClient().complete(
+                provider="openai",
+                model="a-model-that-reads-no-pdf",
+                messages=[{"role": "user", "content": content}],
+                response_schema=PAGED_SCHEMA,
+                idempotency_key="report-1",
+            )
+    assert error.value.status_code == 502
+    assert str(error.value) == "provider_http_400"
+    failure = error.value.result
+    assert (failure.status, failure.error_code, failure.request_uid) == (
+        "failed",
+        "provider_http_400",
+        REQUEST,
+    )
+    assert failure.provider_error == recorded["provider_error"]
+    assert failure.input == recorded["input"]
+    assert failure.output is None
+    # One request, with the PDF as the caller built it; no image part was made of it.
+    [(_, _, sent)] = calls
+    assert json.loads(sent)["messages"][0]["content"] == content
+    assert [part["type"] for part in json.loads(sent)["messages"][0]["content"]] == [
+        "document",
+        "text",
+    ]
+    shown = "".join(traceback.format_exception(error.value)) + repr(error.value) + repr(failure)
+    assert not holds_file_data(shown)
+    assert not holds_file_data(repr(events.lines))
