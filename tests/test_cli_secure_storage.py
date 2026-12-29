@@ -7,27 +7,8 @@ import json
 from keyring import errors as keyring_errors
 
 from mainsequence.cli import config
+from tests._support import MemoryKeyring
 from tests._support import jwt_with_expiry as _jwt
-
-
-class MemoryKeyring:
-    name = "test keyring"
-    priority = 1
-
-    def __init__(self) -> None:
-        self.values: dict[tuple[str, str], str] = {}
-
-    def get_password(self, service: str, account: str) -> str | None:
-        return self.values.get((service, account))
-
-    def set_password(self, service: str, account: str, password: str) -> None:
-        self.values[(service, account)] = password
-
-    def delete_password(self, service: str, account: str) -> None:
-        try:
-            del self.values[(service, account)]
-        except KeyError as exc:
-            raise keyring_errors.PasswordDeleteError("missing") from exc
 
 
 def _isolate_auth(monkeypatch, tmp_path, secure_backend) -> None:
