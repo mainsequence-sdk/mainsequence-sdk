@@ -1083,3 +1083,115 @@ def test_an_unanswered_request_with_a_pdf_is_sent_once_and_keeps_its_key(endpoin
         assert len(calls) == 1
     assert error.value.idempotency_key == "report-1"
     assert not holds_file_data("".join(traceback.format_exception(error.value)))
+
+
+def test_a_result_describes_the_pdf_in_place_of_its_data(transport):
+    session, response, _ = transport
+    # What is read back for the request of `report_and_a_page`: text as sent, the PDF and the
+    # image as their descriptions.
+    described = [
+        {"role": "system", "content": "Read the report."},
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "The report:"},
+                {
+                    "type": "document",
+                    "media_type": "application/pdf",
+                    "bytes": len(REPORT),
+                    "sha256": hashlib.sha256(REPORT).hexdigest(),
+                },
+                {"type": "text", "text": "Its cover, photographed:"},
+                {
+                    "type": "image",
+                    "media_type": "image/png",
+                    "bytes": len(PAGE_1),
+                    "sha256": hashlib.sha256(PAGE_1).hexdigest(),
+                },
+                {"type": "text", "text": "Give the reference and the total, each with its page."},
+            ],
+        },
+    ]
+    read = {"reference": {"value": "A-1", "page": 1}, "total": {"value": 2, "page": 9}}
+    recorded = result(
+        created_at="2026-12-29T12:10:04.120000Z",
+        completed_at="2026-12-29T12:10:21.900000Z",
+        input={
+            "provider": "openai",
+            "model": "configured-model",
+            "messages": described,
+            "response_schema": PAGED_SCHEMA,
+        },
+        output={"role": "assistant", "content": read},
+    )
+    response.json.return_value = recorded
+    client = inference.InferenceClient()
+    completed = client.complete(
+        provider="openai",
+        model="configured-model",
+        messages=report_and_a_page(),
+        response_schema=PAGED_SCHEMA,
+        idempotency_key="report-1",
+    )
+    again = client.request(REQUEST)
+    for answer in (completed, again):
+        assert answer.input["messages"] == described
+        assert answer.output["content"] == read
+        assert not holds_file_data(repr(answer))
+        assert answer.model_dump() == {
+            "custom_id": None,
+            "model_provider_credential_uid": None,
+            "effective_controls": {},
+            "provider_error": None,
+            **recorded,
+        }
+    # The description identifies the file that was sent.
+    sent = session.request.call_args_list[0].kwargs["json"]["messages"][1]["content"][1]
+    pdf = base64.b64decode(sent["data"], validate=True)
+    assert (sent["type"], sent["media_type"]) == ("document", "application/pdf")
+    assert (len(pdf), hashlib.sha256(pdf).hexdigest()) == (
+        described[1]["content"][1]["bytes"],
+        described[1]["content"][1]["sha256"],
+    )
+
+
+@pytest.mark.parametrize(
+    "content,refusal,reason",
+    [
+        pytest.param(
+            [pdf_part()],
+            {"model": "This provider and model do not accept PDF input."},
+            "This provider and model do not accept PDF input.",
+            id="a-model-that-reads-no-pdf",
+        ),
+        pytest.param(
+            [{"type": "text", "text": "The report:"}, pdf_part(b"not a PDF at all")],
+            {"messages": [{"content": [{}, {"data": ["Document data is not a PDF."]}]}]},
+            "Document data is not a PDF.",
+            id="not-a-pdf",
+        ),
+        pytest.param(
+            [pdf_part(), pdf_part(REPORT + b"\n")],
+            {"messages": ["A request carries at most 1 PDF."]},
+            "A request carries at most 1 PDF.",
+            id="two-pdfs",
+        ),
+    ],
+)
+def test_a_refusal_of_a_pdf_request_as_it_is_answered(endpoint, content, refusal, reason):
+    # Answers of the endpoint for three requests this client sends as built. The client knows
+    # none of these rules: it reads the reason from the answer.
+    with endpoint(answer_json(400, refusal)) as calls:
+        with pytest.raises(BadRequestError) as error:
+            inference.InferenceClient().complete(
+                provider="openai",
+                model="configured-model",
+                messages=[{"role": "user", "content": content}],
+                idempotency_key="stable",
+            )
+    assert error.value.status_code == 400
+    assert reason in str(error.value)
+    assert error.value.payload == refusal
+    assert not holds_file_data(str(error.value) + repr(error.value))
+    [(_, _, sent)] = calls
+    assert json.loads(sent)["messages"][0]["content"] == content

@@ -241,11 +241,26 @@ def read_report(client, pdf_path, *, provider, model, idempotency_key):
 - Ask for the page of each value in `response_schema`, as above, when the
   answer must be checked against the file.
 - The platform decides which PDFs it accepts and which models read them. The
-  client has no page, size or count limit and no model list, and application
-  code should not hard-code a copy of those rules in front of the call. A
-  request the platform refuses raises `BadRequestError` (HTTP 400) with the
-  platform's reason; `error.payload` holds its answer. Report that reason and
-  correct the request; do not send it again unchanged.
+  limits on pages, on size and on the number of PDFs are in the platform's API
+  description of the completions request. The client has no page, size or count
+  limit and no model list, and application code should not hard-code a copy of
+  those rules in front of the call. A request the platform refuses raises
+  `BadRequestError` (HTTP 400) with the platform's reason; `error.payload`
+  names the refused field. Report that reason and correct the request; do not
+  send it again unchanged.
+- Which models read PDFs is in the platform's model catalog,
+  `GET /api/v1/model-providers/`: a model's entry has the boolean `pdf_input`,
+  apart from its `input`, which lists `text` and `image`. A model that accepts
+  images does not for that reason read PDFs. The SDK has no call that reads the
+  catalog, and the catalog does not list every provider, so do not assume a
+  model can be looked up there and do not write a list of model names into
+  application code. A PDF sent to a model whose entry does not have the field
+  true is refused before any model call, with the reason.
+- Main Sequence does not keep PDF data. In `result.input`, and in every later
+  read of the request or its history, the PDF part is
+  `{"type": "document", "media_type": "application/pdf", "bytes": <size>, "sha256": <digest>}`:
+  the size and SHA-256 of the bytes you sent. Compare the digest to tell which
+  file a request held, and keep the file yourself.
 - For a model that does not read PDFs, rendered pages remain the way: render
   the pages yourself and send them as image parts (see "Send images with the
   question"). Decide this before sending, when the model is selected. The
@@ -259,11 +274,6 @@ def read_report(client, pdf_path, *, provider, model, idempotency_key):
   of your own logs as well: log the file name or a digest, not the part.
 - If the installed SDK lacks `inference_pdf_part`, or the platform refuses PDF
   parts, report it. Do not fall back to a direct provider call.
-
-<!-- PENDING (#307), limits: where the platform states the limits on pages, on size and on the number of PDFs in a request. -->
-<!-- PENDING (#307), models: which models read PDFs. -->
-<!-- PENDING (#307), how a caller sees it: what the platform's model catalog publishes per model, and how to read it before sending. -->
-<!-- PENDING (#307), what a result holds: what `result.input` and every later read of the request hold in the place of a PDF part. -->
 
 ## Thinking and native provider options
 

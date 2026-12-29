@@ -18,7 +18,13 @@ reads PDFs takes the original file in one request, with or without `response_sch
   the PDF.
 - The client checks no page count, size or number of PDFs and holds no list of models. The
   platform decides them, and a request it refuses raises `BadRequestError` with the platform's
-  reason, after one request.
+  reason, after one request. The limits are in the platform's API description of the completions
+  request.
+- The platform's model catalog says for each model it lists whether the model reads PDFs; the
+  guide names the field. A PDF sent to a model that does not is refused before any model call.
+- A result's `input`, and every later read of the request, holds the PDF as its description,
+  `{"type": "document", "media_type": "application/pdf", "bytes": ..., "sha256": ...}`, never its
+  data.
 - The client never turns a PDF into images and never sends a refused PDF again in another form.
   For a model that does not read PDFs, rendered image parts remain the way, chosen by the caller
   before sending.

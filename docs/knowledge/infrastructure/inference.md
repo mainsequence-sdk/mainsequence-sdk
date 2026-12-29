@@ -275,14 +275,27 @@ client keeps no copy of these rules and checks none of them: it has no limit on
 pages, size or the number of PDFs, and no list of models. It sends the request
 as you built it, once, and a request the platform refuses raises
 `BadRequestError` (HTTP 400). The error's message holds the platform's reason,
-and `error.payload` holds the platform's answer. Correct the request before
-sending it again.
+and `error.payload` holds the platform's answer, which names the field it
+refuses. Correct the request before sending it again.
 
-<!-- PENDING (#307), limits: where the platform states the limits on pages, on size and on the number of PDFs in a request. Not stated here until the platform serves them. -->
+The limits on pages, on size and on the number of PDFs in a request are in the
+platform's API description of the completions request, on the `content` of a
+message. This guide does not repeat them.
 
-<!-- PENDING (#307), models: which models read PDFs. Not stated here until the platform serves it. -->
+### Which models read PDFs
 
-<!-- PENDING (#307), how a caller sees it: what the platform's model catalog publishes per model, and how to read it before sending. Not stated here until the platform serves it. -->
+The platform's model catalog, `GET /api/v1/model-providers/`, says it for each
+model it lists: the model's entry has a boolean, `pdf_input`, that is true when
+a request may send that model a PDF. It is a field of its own, apart from the
+entry's `input`, which lists `text` and `image`: a model that accepts images
+does not for that reason read PDFs. The catalog does not list every provider,
+so a model that is not in it cannot be looked up this way.
+
+This SDK has no call that reads the catalog, and it holds no list of models.
+Look the model up where your application selects it, before sending. A PDF sent
+to a model whose catalog entry does not have the field true is refused before
+any model is called, and the refusal is raised as `BadRequestError` with the
+platform's reason.
 
 ### A model that does not read PDFs
 
@@ -293,7 +306,22 @@ sending, when you select the model. The client sends a PDF part to whichever
 model you name. It never turns a PDF into images, and it never sends a refused
 PDF again in another form.
 
-### Replay and logs
+### What a result holds for a PDF
+
+Main Sequence does not keep the PDF's data. Wherever a request is read back, in
+`result.input`, in a replay, in `client.request()` and in `client.history()`,
+the PDF part is its description in place of its data:
+
+```python
+{"type": "document", "media_type": "application/pdf", "bytes": 482113, "sha256": "<hex digest>"}
+```
+
+`bytes` is the size of the file as you gave it to `inference_pdf_part()`,
+before base64, and `sha256` is the SHA-256 of those bytes, so
+`hashlib.sha256(Path("report.pdf").read_bytes()).hexdigest()` tells which file
+a recorded request held. Keep the file yourself when you need it again.
+
+### Replay and logs with a PDF
 
 The PDF is part of the request body. To replay a request, send the same bytes
 in the same place among the parts with the same idempotency key. A PDF that was
@@ -303,8 +331,6 @@ the file you sent.
 
 The SDK writes no PDF data to its logs or to the messages of the exceptions it
 raises.
-
-<!-- PENDING (#307), what a result holds: what `result.input`, a replay, `client.request()` and `client.history()` hold in the place of a PDF part. Not stated here until the platform serves it. -->
 
 ## Provider controls
 
