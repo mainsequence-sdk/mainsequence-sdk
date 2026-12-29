@@ -2220,6 +2220,7 @@ def register_organization_base_image(
     image: str,
     title: str,
     description: str = "",
+    code_repository_type: str = "python",
     timeout: int | None = None,
 ) -> dict[str, Any]:
     """
@@ -2227,6 +2228,10 @@ def register_organization_base_image(
 
     Single source of truth:
       - delegates the request and payload parsing to `OrganizationBaseImage.create()`
+
+    `code_repository_type` is the type of repositories the image is for. It is
+    sent as given: only `python` can be registered, and the platform's reason
+    for refusing another type is kept as written.
 
     The platform reads the registry before it answers, which can take several
     seconds. A `503` means it could not do so now, and the request can be sent
@@ -2239,6 +2244,7 @@ def register_organization_base_image(
                 image=image,
                 title=title,
                 description=description,
+                code_repository_type=code_repository_type,
                 timeout=timeout,
             ),
         )

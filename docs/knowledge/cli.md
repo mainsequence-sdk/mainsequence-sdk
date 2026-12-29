@@ -226,6 +226,12 @@ runs nothing; the first build made on the image checks it. A registered image
 is one digest, so a new build of your image is registered as a new image, and
 you move the branches to it yourself.
 
+An image is registered for one type of repositories, named with
+`--code-repository-type`. Only `python` can be registered, and it is the value
+used when the option is not passed. A branch can select the image only when its
+repository is of that type: a `python` image is for `python` and `python_vite`
+repositories.
+
 A repository built on your own image runs whatever that image holds. It needs a
 `requirements.txt` or `pyproject.toml` at its root: it cannot run on its base
 image alone.

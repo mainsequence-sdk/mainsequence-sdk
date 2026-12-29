@@ -292,9 +292,11 @@ into your Organization's cloud account. Your Organization can also build its
 Python repositories on an image of its own, registered with `register`.
 
 An image of your own needs Linux for amd64 processors, a shell, and Python 3.13
-or newer with pip. Registering runs nothing: the first build made on the image
-checks it. A registered image is one digest, so a new build of your image is
-registered as a new image, and you move the branches to it yourself. A
+or newer with pip. It is registered for one type of repositories, named with
+`--code-repository-type`: only `python` can be registered, and `list` shows
+the type of every image. Registering runs nothing: the first build made on the
+image checks it. A registered image is one digest, so a new build of your image
+is registered as a new image, and you move the branches to it yourself. A
 repository built on your own image runs whatever that image holds, and needs a
 `requirements.txt` or `pyproject.toml` at its root.
 """
@@ -5472,6 +5474,7 @@ def _format_organization_base_image_preview(image: dict[str, object]) -> list[tu
     return [
         ("UID", str(image.get("uid") or "-")),
         ("Title", str(image.get("title") or "-")),
+        ("Type", str(image.get("code_repository_type") or "-")),
         ("Image", str(image.get("image") or "-")),
         ("Digest", str(image.get("digest") or "-")),
         ("Status", _format_organization_base_image_status(image)),
@@ -5513,11 +5516,12 @@ def _base_images_list_impl(*, timeout: int | None) -> None:
     if organization_images:
         print_table(
             "Your Organization",
-            ["UID", "Title", "Image", "Status"],
+            ["UID", "Title", "Type", "Image", "Status"],
             [
                 [
                     str(image.get("uid") or "-"),
                     str(image.get("title") or "-"),
+                    str(image.get("code_repository_type") or "-"),
                     str(image.get("image") or "-"),
                     _format_organization_base_image_status(image),
                 ]
@@ -5602,6 +5606,7 @@ def _base_images_register_impl(
     image: str,
     title: str,
     description: str,
+    code_repository_type: str,
     timeout: int | None,
 ) -> None:
     _require_login()
@@ -5620,6 +5625,7 @@ def _base_images_register_impl(
             image=image_address,
             title=image_title,
             description=description or "",
+            code_repository_type=code_repository_type,
             timeout=timeout,
         )
     except ApiError as e:
@@ -5681,8 +5687,9 @@ def base_images_list_cmd(
     publishes, of every repository type: the newest published version, the
     version your Organization's cloud account holds, and whether an update can
     be copied with `update`. "Your Organization" has the images your
-    Organization registered with `register`, each with its state: "Not built on
-    yet" until a build is made on it, then "Ready", or "Failed" with the reason.
+    Organization registered with `register`, each with the type of repositories
+    it is for and its state: "Not built on yet" until a build is made on it,
+    then "Ready", or "Failed" with the reason.
 
     Uses SDK client `CodeRepositoryBaseImage.filter()` and
     `OrganizationBaseImage.filter()` as the single source of truth.
@@ -5749,6 +5756,11 @@ def base_images_register_cmd(
     ),
     title: str = typer.Option(..., "--title", help="Name to show for the image."),
     description: str = typer.Option("", "--description", help="What the image is for."),
+    code_repository_type: str = typer.Option(
+        "python",
+        "--code-repository-type",
+        help="CodeRepository type the image is for. Only python can be registered.",
+    ),
     timeout: int | None = typer.Option(None, "--timeout", help="Request timeout in seconds"),
 ):
     """
@@ -5759,6 +5771,11 @@ def base_images_register_cmd(
     newer with pip. Registering runs nothing: the platform reads the image in
     your registry, which can take several seconds, and the first build made on
     the image checks it.
+
+    --code-repository-type is the type of repositories the image is for, and
+    python when it is not passed. Only python can be registered: the platform
+    refuses any other type, and the command prints its reason. A branch can
+    build on the image only when its repository is of that type.
 
     A registered image is one digest. A new build of your image is registered
     as a new image, and you move the branches to it yourself. A repository
@@ -5773,6 +5790,7 @@ def base_images_register_cmd(
     --------
     ```bash
     mainsequence base-images register <REGISTRY>/<REPOSITORY>:<TAG> --title "Research Python 3.13"
+    mainsequence base-images register <REGISTRY>/<REPOSITORY>:<TAG> --title "Research Python 3.13" --code-repository-type python
     mainsequence base-images register <REGISTRY>/<REPOSITORY>@sha256:<DIGEST> --title "Research Python 3.13" --description "With the vendor's drivers"
     ```
     """
@@ -5780,6 +5798,7 @@ def base_images_register_cmd(
         image=image,
         title=title,
         description=description,
+        code_repository_type=code_repository_type,
         timeout=timeout,
     )
 

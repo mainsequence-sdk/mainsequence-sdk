@@ -13,6 +13,7 @@ import json
 import re
 
 import pytest
+import typer
 
 PLATFORM_IMAGE_UID = "61111111-1111-4111-8111-111111111111"
 OTHER_PLATFORM_IMAGE_UID = "62222222-2222-4222-8222-222222222222"
@@ -26,6 +27,7 @@ IMAGE_ADDRESS = "registry.example.test/research/python:3.13"
 IMAGE_DIGEST = "sha256:" + "a" * 64
 API_ROOT = "https://backend.test/api/v1"
 NOT_PYTHON_313 = "The image runs Python 3.11. A base image needs Python 3.13 or newer."
+PYTHON_ONLY = "An image of your own can be registered for Python repositories only."
 BRANCHES_BUILD_ON_IT = (
     "This base image cannot be removed while branches build on it: analytics (main)."
 )
@@ -54,6 +56,7 @@ def _organization_image(**overrides):
         "description": "With the vendor's drivers",
         "image": IMAGE_ADDRESS,
         "digest": IMAGE_DIGEST,
+        "code_repository_type": "python",
         "runtime": "python",
         "tags": ["3.13"],
         "check_status": "pending",
@@ -134,6 +137,10 @@ def test_the_group_has_the_four_commands(cli_mod, runner):
     output = _flat(result.output)
     assert "Linux for amd64 processors, a shell, and Python 3.13 or newer with pip" in output
     assert "Registering runs nothing" in output
+    assert (
+        "registered for one type of repositories, named with `--code-repository-type`: "
+        "only `python` can be registered"
+    ) in output
 
 
 # --- list -------------------------------------------------------------------------
@@ -196,12 +203,19 @@ def test_list_prints_the_platform_images_and_the_organization_images(
         ),
         (
             "Your Organization",
-            ["UID", "Title", "Image", "Status"],
+            ["UID", "Title", "Type", "Image", "Status"],
             [
-                [ORGANIZATION_IMAGE_UID, "Research Python 3.13", IMAGE_ADDRESS, "Not built on yet"],
+                [
+                    ORGANIZATION_IMAGE_UID,
+                    "Research Python 3.13",
+                    "python",
+                    IMAGE_ADDRESS,
+                    "Not built on yet",
+                ],
                 [
                     OTHER_ORGANIZATION_IMAGE_UID,
                     "Research Python 3.14",
+                    "python",
                     "registry.example.test/research/python:3.14",
                     "Ready",
                 ],
@@ -247,6 +261,36 @@ def test_list_says_how_a_platform_image_compares_with_the_cloud_account(cli_mod,
 )
 def test_list_says_the_state_of_an_organization_image(cli_mod, image, shown):
     assert cli_mod._format_organization_base_image_status(_organization_image(**image)) == shown
+
+
+def test_list_shows_a_dash_for_an_organization_image_without_a_type(
+    cli_mod, runner, monkeypatch, logged_in, rendered
+):
+    monkeypatch.setattr(cli_mod, "list_platform_base_images", lambda *, timeout=None: [])
+    monkeypatch.setattr(
+        cli_mod,
+        "list_organization_base_images",
+        lambda *, timeout=None: [_organization_image(code_repository_type=None)],
+    )
+
+    result = runner.invoke(cli_mod.app, ["base-images", "list"])
+
+    assert result.exit_code == 0, result.output
+    assert rendered["tables"] == [
+        (
+            "Your Organization",
+            ["UID", "Title", "Type", "Image", "Status"],
+            [
+                [
+                    ORGANIZATION_IMAGE_UID,
+                    "Research Python 3.13",
+                    "-",
+                    IMAGE_ADDRESS,
+                    "Not built on yet",
+                ]
+            ],
+        )
+    ]
 
 
 def test_list_says_when_a_group_has_no_image(cli_mod, runner, monkeypatch, logged_in, rendered):
@@ -454,13 +498,13 @@ def test_update_prints_the_platform_message_when_it_refuses(
 # --- register ---------------------------------------------------------------------
 
 
-def test_register_sends_the_address_the_title_and_the_description(
+def test_register_sends_the_address_the_title_the_description_and_the_type(
     cli_mod, runner, monkeypatch, logged_in, rendered
 ):
     calls = []
 
-    def _register(*, image, title, description="", timeout=None):
-        calls.append((image, title, description, timeout))
+    def _register(*, image, title, description="", code_repository_type="", timeout=None):
+        calls.append((image, title, description, code_repository_type, timeout))
         return _organization_image()
 
     monkeypatch.setattr(cli_mod, "register_organization_base_image", _register)
@@ -475,19 +519,24 @@ def test_register_sends_the_address_the_title_and_the_description(
             "Research Python 3.13",
             "--description",
             "With the vendor's drivers",
+            "--code-repository-type",
+            "python",
             "--timeout",
             "45",
         ],
     )
 
     assert result.exit_code == 0, result.output
-    assert calls == [(IMAGE_ADDRESS, "Research Python 3.13", "With the vendor's drivers", 45)]
+    assert calls == [
+        (IMAGE_ADDRESS, "Research Python 3.13", "With the vendor's drivers", "python", 45)
+    ]
     assert rendered["panels"] == [
         (
             "Registered Base Image",
             {
                 "UID": ORGANIZATION_IMAGE_UID,
                 "Title": "Research Python 3.13",
+                "Type": "python",
                 "Image": IMAGE_ADDRESS,
                 "Digest": IMAGE_DIGEST,
                 "Status": "Not built on yet",
@@ -499,13 +548,13 @@ def test_register_sends_the_address_the_title_and_the_description(
     assert "Nothing ran on the image. The first build made on it checks it." in output
 
 
-def test_register_without_a_description_sends_an_empty_one(
+def test_register_without_a_description_or_a_type_sends_an_empty_one_and_python(
     cli_mod, runner, monkeypatch, logged_in, rendered
 ):
     calls = []
 
-    def _register(*, image, title, description="", timeout=None):
-        calls.append((image, title, description, timeout))
+    def _register(*, image, title, description="", code_repository_type="", timeout=None):
+        calls.append((image, title, description, code_repository_type, timeout))
         return _organization_image(description="")
 
     monkeypatch.setattr(cli_mod, "register_organization_base_image", _register)
@@ -515,7 +564,62 @@ def test_register_without_a_description_sends_an_empty_one(
     )
 
     assert result.exit_code == 0, result.output
-    assert calls == [(IMAGE_ADDRESS, "Research Python 3.13", "", None)]
+    assert calls == [(IMAGE_ADDRESS, "Research Python 3.13", "", "python", None)]
+
+
+def test_register_sends_another_type_as_given_and_prints_the_platform_reason(
+    cli_mod, runner, monkeypatch, logged_in, rendered
+):
+    calls = []
+
+    def _register(*, image, title, description="", code_repository_type="", timeout=None):
+        calls.append(code_repository_type)
+        raise cli_mod.ApiError(PYTHON_ONLY)
+
+    monkeypatch.setattr(cli_mod, "register_organization_base_image", _register)
+
+    result = runner.invoke(
+        cli_mod.app,
+        [
+            "base-images",
+            "register",
+            IMAGE_ADDRESS,
+            "--title",
+            "Research Vite",
+            "--code-repository-type",
+            "vite_react",
+        ],
+    )
+
+    assert result.exit_code == 1
+    assert calls == ["vite_react"]
+    assert rendered["panels"] == []
+    assert f"Base image registration failed: {PYTHON_ONLY}" in _flat(result.output)
+
+
+def test_register_names_the_type_option_as_code_repository_create_does(cli_mod, runner):
+    def _type_option(command):
+        (option,) = [
+            param
+            for param in typer.main.get_command(cli_mod.app)
+            .commands[command[0]]
+            .commands[command[1]]
+            .params
+            if param.name == "code_repository_type"
+        ]
+        return option.opts, option.default
+
+    assert _type_option(("base-images", "register")) == (["--code-repository-type"], "python")
+    assert _type_option(("base-images", "register")) == _type_option(("code-repository", "create"))
+
+    result = runner.invoke(cli_mod.app, ["base-images", "register", "--help"])
+
+    assert result.exit_code == 0, result.output
+    output = _flat(result.output)
+    assert "--code-repository-type" in output
+    assert "CodeRepository type the image is for. Only python can be registered." in output
+    assert "[default: python]" in output
+    assert "Only python can be registered: the platform refuses any other type" in output
 
 
 def test_register_needs_a_title(cli_mod, runner, monkeypatch):
@@ -538,7 +642,9 @@ def test_register_json_prints_the_image(cli_mod, runner, monkeypatch, logged_in)
     monkeypatch.setattr(
         cli_mod,
         "register_organization_base_image",
-        lambda *, image, title, description="", timeout=None: _organization_image(),
+        lambda *, image, title, description="", code_repository_type="", timeout=None: (
+            _organization_image()
+        ),
     )
 
     result = runner.invoke(
@@ -548,6 +654,7 @@ def test_register_json_prints_the_image(cli_mod, runner, monkeypatch, logged_in)
 
     assert result.exit_code == 0, result.output
     assert json.loads(result.output) == _organization_image()
+    assert json.loads(result.output)["code_repository_type"] == "python"
 
 
 # --- remove -----------------------------------------------------------------------
@@ -588,6 +695,7 @@ def test_remove_shows_the_image_and_removes_it_once_confirmed(
             {
                 "UID": ORGANIZATION_IMAGE_UID,
                 "Title": "Research Python 3.13",
+                "Type": "python",
                 "Image": IMAGE_ADDRESS,
                 "Digest": IMAGE_DIGEST,
                 "Status": "Ready",
@@ -699,6 +807,45 @@ def test_a_refused_request_keeps_the_platform_reason_alone(cli_mod, monkeypatch,
         api_mod.register_organization_base_image(image=IMAGE_ADDRESS, title="Research")
 
     assert str(raised.value) == reason
+
+
+def test_the_register_helper_passes_the_type_to_the_sdk_client(cli_mod, monkeypatch):
+    api_mod = importlib.import_module("mainsequence.cli.api")
+    created = []
+
+    class _ClientBaseImage:
+        @classmethod
+        def create(cls, **kwargs):
+            created.append(kwargs)
+            return _organization_image()
+
+    def _run_sdk_model_operation(*, module_name, class_name, operation):
+        assert class_name == "OrganizationBaseImage"
+        return operation(_ClientBaseImage)
+
+    monkeypatch.setattr(api_mod, "_run_sdk_model_operation", _run_sdk_model_operation)
+
+    api_mod.register_organization_base_image(image=IMAGE_ADDRESS, title="Research")
+    api_mod.register_organization_base_image(
+        image=IMAGE_ADDRESS, title="Research", code_repository_type="vite_react", timeout=4
+    )
+
+    assert created == [
+        {
+            "image": IMAGE_ADDRESS,
+            "title": "Research",
+            "description": "",
+            "code_repository_type": "python",
+            "timeout": None,
+        },
+        {
+            "image": IMAGE_ADDRESS,
+            "title": "Research",
+            "description": "",
+            "code_repository_type": "vite_react",
+            "timeout": 4,
+        },
+    ]
 
 
 def test_a_refusal_without_a_plain_reason_keeps_the_sdk_message(cli_mod, monkeypatch):
@@ -927,6 +1074,10 @@ def test_list_reads_both_routes_through_the_sdk_client(cli_mod, runner, backend)
     ]
     assert listed["organization"][0]["check_status"] == "pending"
     assert listed["organization"][0]["digest"] == IMAGE_DIGEST
+    assert [image["code_repository_type"] for image in listed["organization"]] == [
+        "python",
+        "python",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -1078,6 +1229,7 @@ def test_register_posts_the_image_through_the_sdk_client(cli_mod, runner, backen
     )
 
     assert result.exit_code == 0, result.output
+    # Without `--code-repository-type`, the command sends `python`.
     assert sent == [
         (
             "POST",
@@ -1087,6 +1239,7 @@ def test_register_posts_the_image_through_the_sdk_client(cli_mod, runner, backen
                     "title": "Research Python 3.13",
                     "description": "With the vendor's drivers",
                     "image": IMAGE_ADDRESS,
+                    "code_repository_type": "python",
                 }
             },
         )
@@ -1094,7 +1247,44 @@ def test_register_posts_the_image_through_the_sdk_client(cli_mod, runner, backen
     registered = json.loads(result.output)
     assert registered["uid"] == ORGANIZATION_IMAGE_UID
     assert registered["digest"] == IMAGE_DIGEST
+    assert registered["code_repository_type"] == "python"
     assert registered["check_status"] == "pending"
+
+
+def test_register_for_another_type_posts_it_and_prints_the_platform_reason_as_written(
+    cli_mod, runner, backend
+):
+    sent = backend(_Response(400, {"detail": [PYTHON_ONLY]}))
+
+    result = runner.invoke(
+        cli_mod.app,
+        [
+            "base-images",
+            "register",
+            IMAGE_ADDRESS,
+            "--title",
+            "Research Vite",
+            "--code-repository-type",
+            "vite_react",
+        ],
+    )
+
+    assert result.exit_code == 1
+    assert sent == [
+        (
+            "POST",
+            f"{API_ROOT}/organization-base-images/",
+            {
+                "json": {
+                    "title": "Research Vite",
+                    "description": "",
+                    "image": IMAGE_ADDRESS,
+                    "code_repository_type": "vite_react",
+                }
+            },
+        )
+    ]
+    assert result.output.strip() == f"Base image registration failed: {PYTHON_ONLY}"
 
 
 def test_register_prints_the_platform_reason_as_written(cli_mod, runner, backend):

@@ -12,7 +12,8 @@ on: the ones Main Sequence publishes, and images of the Organization's own.
 - `base-images list` prints two groups: "Main Sequence", the base images the platform publishes
   with their newest version, the version the Organization's cloud account holds and whether an
   update can be copied; and "Your Organization", the images the Organization registered, each
-  "Not built on yet", "Ready" or "Failed" with the reason.
+  with the type of repositories it is for, and "Not built on yet", "Ready" or "Failed" with the
+  reason.
 - `base-images update` copies the newest published versions into the Organization's cloud
   account. Nothing is rebuilt or redeployed; a branch named with `--branch` builds on the new
   version from its next build. With several cloud accounts it asks for `--cloud <UID>`. It needs
@@ -21,6 +22,13 @@ on: the ones Main Sequence publishes, and images of the Organization's own.
   its Python repositories: Linux for amd64 processors, a shell, and Python 3.13 or newer with
   pip. Registering runs nothing; the first build made on the image checks it. It needs the
   `cloud-tenancies.manage_base_images` action, which Organization administrators hold.
+- A registered image says which repositories it is for. `base-images register` sends
+  `--code-repository-type`, `python` when it is not passed. Only `python` can be registered: the
+  platform refuses any other type, and the command prints its reason. `base-images list` shows
+  the type in a "Type" column of "Your Organization", the panels of `register` and `remove` show
+  it, and `--json` carries `code_repository_type`. A branch can select a registered image only
+  when its repository is of the image's type: a `python` image is for `python` and `python_vite`
+  repositories.
 - `base-images remove UID` takes a registered image off the platform only: it stays in the
   registry and what was built on it keeps running.
 - When the platform refuses a registration or a removal, the command prints its reason as
@@ -31,6 +39,9 @@ In `mainsequence.client`:
 - New `OrganizationBaseImage`, with `filter()`, `get_by_uid()`, `create()` and `delete()` on
   `/api/v1/organization-base-images/`, and new `CloudTenancy`, whose `update_images()` posts to
   `/api/v1/cloud-tenancies/{uid}/update-images/` and returns a `CloudTenancyImageUpdate`.
+- `OrganizationBaseImage` reads `code_repository_type`, which is optional, and
+  `OrganizationBaseImage.create()` takes `code_repository_type`, `python` by default, and sends
+  it: the platform requires it when an image is registered.
 - `CodeRepositoryBaseImage` reads `version`, `tenancy_version`, `update_available`,
   `update_status` and `update_error`. All five are optional.
 - `CodeRepositoryBranch` reads `organization_base_image`, the Organization's own image the

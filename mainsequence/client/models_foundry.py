@@ -103,6 +103,11 @@ class OrganizationBaseImage(BasePydanticModel, BaseObjectOrm):
     then `check_status` is `pending`; afterwards it is `ready`, or `failed`
     with the reason in `check_detail`.
 
+    `code_repository_type` says which repositories the image is for. Only
+    `python` can be registered. A branch can select the image only when its
+    repository is of that type: a `python` image is for `python` and
+    `python_vite` repositories.
+
     A registered image is one digest. A new build of the image is registered as
     a new `OrganizationBaseImage`, and the branches that should build on it are
     moved to it one by one. A branch selects an image by sending
@@ -134,6 +139,13 @@ class OrganizationBaseImage(BasePydanticModel, BaseObjectOrm):
         description="Address of the image in the registry of the Organization's cloud account.",
     )
     digest: str | None = Field(None, description="Digest the registration recorded.")
+    code_repository_type: str | None = Field(
+        None,
+        description=(
+            "Type of repositories the image is for, such as `python`; `None` when the "
+            "platform does not send it."
+        ),
+    )
     runtime: str | None = Field(None, description="Runtime the image provides.")
     tags: list[str] | None = Field(None, description="Registry tags recorded for the image.")
     check_status: OpenValueSet[Literal["pending", "ready", "failed"]] | None = Field(
@@ -158,6 +170,7 @@ class OrganizationBaseImage(BasePydanticModel, BaseObjectOrm):
         image: str,
         title: str,
         description: str = "",
+        code_repository_type: str = "python",
         timeout: int | None = None,
     ) -> OrganizationBaseImage:
         """
@@ -172,6 +185,10 @@ class OrganizationBaseImage(BasePydanticModel, BaseObjectOrm):
             Name to show for the image.
         description:
             What the image is for.
+        code_repository_type:
+            Type of repositories the image is for. Only `python` can be
+            registered; the platform refuses any other type with
+            `BadRequestError`.
         timeout:
             Optional request timeout in seconds. The platform reads the
             registry before it answers, which can take several seconds.
@@ -190,6 +207,7 @@ class OrganizationBaseImage(BasePydanticModel, BaseObjectOrm):
             title=title,
             description=description,
             image=image,
+            code_repository_type=code_repository_type,
             timeout=timeout,
         )
 
