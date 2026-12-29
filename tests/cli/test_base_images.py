@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import re
 
 import pytest
 
@@ -77,8 +78,14 @@ def _cloud_tenancy(**overrides):
     return tenancy
 
 
+_STYLE = re.compile(r"\x1b\[[0-9;]*m")
+_BORDER = re.compile(r"[│╭╮╰╯─]")
+
+
 def _flat(output: str) -> str:
-    return " ".join(output.split())
+    """The words of a help or error screen, without Rich's colours, borders and line breaks."""
+
+    return " ".join(_BORDER.sub(" ", _STYLE.sub("", output)).split())
 
 
 @pytest.fixture()
@@ -524,7 +531,7 @@ def test_register_needs_a_title(cli_mod, runner, monkeypatch):
     result = runner.invoke(cli_mod.app, ["base-images", "register", IMAGE_ADDRESS])
 
     assert result.exit_code == 2
-    assert "--title" in result.output
+    assert "--title" in _flat(result.output)
 
 
 def test_register_json_prints_the_image(cli_mod, runner, monkeypatch, logged_in):
