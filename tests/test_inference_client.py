@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import json
 import logging
 import traceback
@@ -414,6 +415,73 @@ def test_parts_reach_the_endpoint_in_the_order_given_with_a_schema(endpoint):
     assert messages == two_pages()
 
 
+def test_a_result_describes_each_image_in_place_of_its_data(transport):
+    session, response, _ = transport
+    # What is read back for the request of `two_pages`: text as sent, an image as its description.
+    described = [
+        {"role": "system", "content": "Read the invoice."},
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "Page 1:"},
+                {
+                    "type": "image",
+                    "media_type": "image/png",
+                    "bytes": len(PAGE_1),
+                    "sha256": hashlib.sha256(PAGE_1).hexdigest(),
+                },
+                {"type": "text", "text": "Page 2:"},
+                {
+                    "type": "image",
+                    "media_type": "image/png",
+                    "bytes": len(PAGE_2),
+                    "sha256": hashlib.sha256(PAGE_2).hexdigest(),
+                },
+            ],
+        },
+    ]
+    recorded = result(
+        created_at="2026-12-29T10:46:18.410000Z",
+        completed_at="2026-12-29T10:46:31.270000Z",
+        input={
+            "provider": "openai",
+            "model": "configured-model",
+            "messages": described,
+            "response_schema": SCHEMA,
+        },
+        output={"role": "assistant", "content": {"reference": "A-1", "total": 2}},
+    )
+    response.json.return_value = recorded
+    client = inference.InferenceClient()
+    completed = client.complete(
+        provider="openai",
+        model="configured-model",
+        messages=two_pages(),
+        response_schema=SCHEMA,
+        idempotency_key="invoice-1",
+    )
+    read = client.request(REQUEST)
+    for answer in (completed, read):
+        assert answer.input["messages"] == described
+        assert answer.output["content"] == {"reference": "A-1", "total": 2}
+        assert not holds_image_data(repr(answer))
+        assert answer.model_dump() == {
+            "custom_id": None,
+            "model_provider_credential_uid": None,
+            "effective_controls": {},
+            "provider_error": None,
+            **recorded,
+        }
+    # The description identifies the file that was sent.
+    sent = session.request.call_args_list[0].kwargs["json"]["messages"][1]["content"]
+    for part, description in zip(sent[1::2], described[1]["content"][1::2], strict=True):
+        image = base64.b64decode(part["data"], validate=True)
+        assert (len(image), hashlib.sha256(image).hexdigest()) == (
+            description["bytes"],
+            description["sha256"],
+        )
+
+
 def test_an_image_part_from_bytes():
     expected = {
         "type": "image",
@@ -426,6 +494,23 @@ def test_an_image_part_from_bytes():
     assert inference.inference_image_part(b"\xfb\xff\xfe", media_type="image/png")["data"] == "+//+"
     assert inference.inference_image_part(b"\xfb", media_type="image/png")["data"] == "+w=="
     assert mainsequence.client.inference_image_part is inference.inference_image_part
+
+
+@pytest.mark.parametrize("size", [0, 1, 2, 3, 4, 5, 57, 58, 100_000])
+def test_an_image_part_holds_canonical_base64(tmp_path, size):
+    # Padded, on one line, with nothing in front: encoding it again gives the same text.
+    image = bytes(range(256)) * (size // 256) + bytes(range(size % 256))
+    path = tmp_path / "page.png"
+    path.write_bytes(image)
+    for part in (
+        inference.inference_image_part(image, media_type="image/png"),
+        inference.inference_image_part(path=path),
+    ):
+        data = part["data"]
+        assert base64.b64decode(data, validate=True) == image
+        assert base64.b64encode(base64.b64decode(data, validate=True)).decode("ascii") == data
+        assert len(data) == 4 * ((size + 2) // 3)
+        assert set(data) <= set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=")
 
 
 @pytest.mark.parametrize("as_text", [False, True])
@@ -476,16 +561,28 @@ def test_a_refused_image_part_does_not_show_the_image(arguments, error_type):
     assert not holds_image_data("".join(traceback.format_exception(error.value)))
 
 
-@pytest.mark.parametrize("shape", ["detail", "messages"])
-def test_the_endpoint_decides_and_its_refusal_is_raised_with_its_reason(endpoint, shape):
-    reason = "Refused for a reason only the endpoint knows."
+REASON = "Refused for a reason only the endpoint knows."
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        pytest.param({"detail": REASON}, id="detail"),
+        pytest.param({"messages": [REASON]}, id="request"),
+        pytest.param({"messages": [{"content": [{"media_type": [REASON]}]}]}, id="part"),
+        pytest.param({"messages": [{"content": [REASON]}, {}]}, id="message"),
+        pytest.param({"model": REASON}, id="model"),
+    ],
+)
+def test_the_endpoint_decides_and_its_refusal_is_raised_with_its_reason(endpoint, refusal):
+    reason = REASON
     # Nothing here is checked by the client: not the media types, the count or the sizes.
     content = [
         inference.inference_image_part(PAGE_1, media_type="application/x-not-an-image"),
         inference.inference_image_part(bytes(2 * 1024 * 1024), media_type="image/png"),
         *[inference.inference_image_part(PAGE_2, media_type="image/png") for _ in range(60)],
     ]
-    with endpoint(answer_json(400, {shape: [reason] if shape == "messages" else reason})) as calls:
+    with endpoint(answer_json(400, refusal)) as calls:
         with pytest.raises(BadRequestError) as error:
             inference.InferenceClient().complete(
                 provider="openai",
@@ -495,7 +592,7 @@ def test_the_endpoint_decides_and_its_refusal_is_raised_with_its_reason(endpoint
             )
     assert error.value.status_code == 400
     assert reason in str(error.value)
-    assert reason in json.dumps(error.value.payload)
+    assert error.value.payload == refusal
     # Sent whole, once.
     [(_, _, sent)] = calls
     assert json.loads(sent)["messages"][0]["content"] == content

@@ -75,7 +75,10 @@ several page images, with or without `response_schema`:
   `inference_image_part(path="page-1.png")`. For a file, `media_type` may be left out: it is told
   from the file name, and `ValueError` is raised when the name does not tell it.
 - The client checks no media type, image count or image size. The platform decides them, and a
-  request it refuses raises `BadRequestError` with the platform's reason.
+  request it refuses raises `BadRequestError` with the platform's reason. The accepted media types
+  and the limits are in the platform's API description of the completions request.
+- A result's `input`, and every later read of the request, holds each image as its description,
+  `{"type": "image", "media_type": ..., "bytes": ..., "sha256": ...}`, never its data.
 - Image data is not written to the SDK's logs or to the messages of the exceptions it raises.
 - A call whose messages hold only strings sends the same request as before. Idempotency is
   unchanged: the same body and key replay the recorded result, and the client does not retry.

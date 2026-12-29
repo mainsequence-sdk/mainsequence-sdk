@@ -146,18 +146,39 @@ invoice = result.output["content"]  # {"reference": "...", "total": ...}
 ```
 
 The platform decides which media types it accepts, how many images a request may
-hold and how large they may be. The client keeps no copy of these rules and
-checks none of them: it sends the request as you built it, and a request the
-platform refuses raises `BadRequestError` (HTTP 400) with the platform's reason
-as its message. Correct the request before sending it again.
+hold and how large they may be, and the selected model must accept image input.
+The accepted media types and the limits are in the platform's API description of
+the completions request, on the `content` of a message. This guide does not
+repeat them.
 
-<!-- PENDING (#302): link the platform's documentation of the completions
-endpoint here, for the accepted media types, the limits and what a result
-records for an image part. Do not repeat those values in this guide. -->
+The client keeps no copy of these rules and checks none of them: it sends the
+request as you built it, and a request the platform refuses raises
+`BadRequestError` (HTTP 400). The error's message holds the platform's reason,
+and `error.payload` holds the platform's answer, which names the field it
+refuses. Correct the request before sending it again.
+
+### What a result holds for an image
+
+Main Sequence does not keep image data. Wherever a request is read back, in
+`result.input`, in a replay, in `client.request()` and in `client.history()`,
+each image part is its description in place of its data:
+
+```python
+{"type": "image", "media_type": "image/png", "bytes": 48213, "sha256": "<hex digest>"}
+```
+
+`bytes` is the size of the image as you gave it to `inference_image_part()`,
+before base64, and `sha256` is the SHA-256 of those bytes, so
+`hashlib.sha256(Path("invoice-page-1.png").read_bytes()).hexdigest()` tells
+which file a recorded request held. Text parts are read back as sent. Keep the
+files yourself when you need the images again.
+
+### Replay and logs
 
 The images are part of the request body. To replay a request, send the same
-bytes with the same idempotency key: an image that was rendered or compressed
-again is a different body, and the same key with a different body is a conflict.
+bytes in the same order with the same idempotency key. An image that was
+rendered or compressed again, or two images in another order, is a different
+body, and the same key with a different body raises `ConflictError` (HTTP 409).
 
 The SDK writes no image data to its logs or to the messages of the exceptions it
 raises.

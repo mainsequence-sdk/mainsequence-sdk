@@ -162,13 +162,20 @@ def read_invoice(client, page_paths, *, idempotency_key):
   is told from the file name, and `ValueError` asks for `media_type` when the
   name does not tell it. The bytes are sent unchanged.
 - The platform decides the accepted media types, the number of images and their
-  sizes. The client checks none of them, and application code should not
-  hard-code a copy of those rules in front of the call. A request the platform
-  refuses raises `BadRequestError` (HTTP 400) with the platform's reason. Report
+  sizes, and the selected model must accept image input. The platform's API
+  description of the completions request states them; the client checks none of
+  them, and application code should not hard-code a copy of those rules in front
+  of the call. A request the platform refuses raises `BadRequestError` (HTTP 400)
+  with the platform's reason; `error.payload` names the refused field. Report
   that reason and correct the request; do not send it again unchanged.
-- The images are part of the envelope. A replay needs the same image bytes and
-  the same key, so keep the files you sent; an image rendered or compressed again
-  is a changed envelope.
+- Main Sequence does not keep image data. In `result.input`, and in every later
+  read of the request or its history, an image part is
+  `{"type": "image", "media_type": ..., "bytes": <size>, "sha256": <digest>}`:
+  the size and SHA-256 of the bytes you sent. Compare the digest to tell which
+  file a request held, and keep the files yourself.
+- The images are part of the envelope. A replay needs the same image bytes in
+  the same order and the same key, so keep the files you sent; an image rendered
+  or compressed again, or a changed order, is a changed envelope (409).
 - The client writes no image data to its logs or exception messages. Keep it out
   of your own logs as well: log the file name or a digest, not the part.
 - If the installed SDK lacks `inference_image_part`, or the platform refuses
