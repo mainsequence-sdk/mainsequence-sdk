@@ -154,6 +154,7 @@ def test_code_repository_branch_reads_the_organization_base_image_it_builds_on()
             "uid": "c2a4f6e8-1b3d-4f5a-8c7e-9d0b1a2c3e4f",
             "title": "Research Python 3.13",
             "image": "registry.example.test/research/python:3.13",
+            "code_repository_type": "python",
             "check_status": "ready",
         },
     )
@@ -164,6 +165,7 @@ def test_code_repository_branch_reads_the_organization_base_image_it_builds_on()
     assert isinstance(selected, models_foundry.OrganizationBaseImage)
     assert selected.uid == "c2a4f6e8-1b3d-4f5a-8c7e-9d0b1a2c3e4f"
     assert selected.title == "Research Python 3.13"
+    assert selected.code_repository_type == "python"
     assert selected.check_status == "ready"
     # The branch still names the platform image it was created with.
     assert on_its_own_image.default_base_image.uid == "61111111-1111-4111-8111-111111111111"

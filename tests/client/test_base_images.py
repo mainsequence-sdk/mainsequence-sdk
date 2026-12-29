@@ -58,6 +58,7 @@ def organization_base_image_payload(**overrides) -> dict:
         "description": "With the vendor's drivers",
         "image": IMAGE_ADDRESS,
         "digest": IMAGE_DIGEST,
+        "code_repository_type": "python",
         "runtime": "python",
         "tags": ["3.13"],
         "check_status": "pending",
@@ -211,6 +212,7 @@ def test_organization_base_image_reads_the_registered_image():
     assert image.description == "With the vendor's drivers"
     assert image.image == IMAGE_ADDRESS
     assert image.digest == IMAGE_DIGEST
+    assert image.code_repository_type == "python"
     assert image.runtime == "python"
     assert image.tags == ["3.13"]
     assert image.check_status == "pending"
@@ -239,6 +241,29 @@ def test_organization_base_image_reads_every_check_status(check_status, check_de
     assert image.check_status == check_status
     assert image.check_detail == check_detail
     assert (image.checked_at is None) is (check_status == "pending")
+
+
+def test_organization_base_image_without_a_type_still_parses():
+    # A platform that does not send the type yet, and an image nested in a
+    # branch, which can carry fewer fields.
+    payload = organization_base_image_payload()
+    payload.pop("code_repository_type")
+    without_type = OrganizationBaseImage.model_validate(payload)
+    nested = OrganizationBaseImage.model_validate(
+        {"uid": ORGANIZATION_IMAGE_UID, "title": "Research Python 3.13"}
+    )
+
+    assert without_type.code_repository_type is None
+    assert without_type.image == IMAGE_ADDRESS
+    assert nested.code_repository_type is None
+
+
+def test_a_type_this_release_does_not_name_is_kept_as_sent():
+    image = OrganizationBaseImage.model_validate(
+        organization_base_image_payload(code_repository_type="vite_react")
+    )
+
+    assert image.code_repository_type == "vite_react"
 
 
 def test_organization_base_images_are_listed_across_pages(backend):
@@ -283,13 +308,14 @@ def test_organization_base_images_take_no_other_filter():
         OrganizationBaseImage.filter(title="Research Python 3.13")
 
 
-def test_registering_posts_the_title_the_description_and_the_address(backend):
+def test_registering_posts_the_title_the_description_the_address_and_the_type(backend):
     sent = backend(FakeResponse(201, organization_base_image_payload()))
 
     image = OrganizationBaseImage.create(
         image=IMAGE_ADDRESS,
         title="Research Python 3.13",
         description="With the vendor's drivers",
+        code_repository_type="python",
         timeout=30,
     )
 
@@ -302,6 +328,7 @@ def test_registering_posts_the_title_the_description_and_the_address(backend):
                     "title": "Research Python 3.13",
                     "description": "With the vendor's drivers",
                     "image": IMAGE_ADDRESS,
+                    "code_repository_type": "python",
                 }
             },
             30,
@@ -309,6 +336,37 @@ def test_registering_posts_the_title_the_description_and_the_address(backend):
     ]
     assert image.uid == ORGANIZATION_IMAGE_UID
     assert image.digest == IMAGE_DIGEST
+    assert image.code_repository_type == "python"
+
+
+def test_registering_without_a_type_sends_python(backend):
+    sent = backend(FakeResponse(201, organization_base_image_payload()))
+
+    OrganizationBaseImage.create(image=IMAGE_ADDRESS, title="Research Python 3.13")
+
+    assert sent[0][2] == {
+        "json": {
+            "title": "Research Python 3.13",
+            "description": "",
+            "image": IMAGE_ADDRESS,
+            "code_repository_type": "python",
+        }
+    }
+
+
+def test_registering_for_another_type_sends_it_and_keeps_the_platform_reason(backend):
+    reason = "An image of your own can be registered for Python repositories only."
+    sent = backend(FakeResponse(400, {"detail": [reason]}))
+
+    with pytest.raises(BadRequestError) as raised:
+        OrganizationBaseImage.create(
+            image=IMAGE_ADDRESS,
+            title="Research Vite",
+            code_repository_type="vite_react",
+        )
+
+    assert sent[0][2]["json"]["code_repository_type"] == "vite_react"
+    assert raised.value.payload == {"detail": [reason]}
 
 
 def test_a_refused_registration_keeps_the_platform_reasons(backend):

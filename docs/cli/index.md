@@ -625,6 +625,7 @@ mainsequence base-images update
 mainsequence base-images update --branch <BRANCH_UID> --branch <OTHER_BRANCH_UID>
 mainsequence base-images update --cloud <CLOUD_ACCOUNT_UID>
 mainsequence base-images register <REGISTRY>/<REPOSITORY>:<TAG> --title "Research Python 3.13"
+mainsequence base-images register <REGISTRY>/<REPOSITORY>:<TAG> --title "Research Python 3.13" --code-repository-type python
 mainsequence base-images register <REGISTRY>/<REPOSITORY>@sha256:<DIGEST> --title "Research Python 3.13" --description "With the vendor's drivers"
 mainsequence base-images remove <BASE_IMAGE_UID>
 mainsequence base-images remove <BASE_IMAGE_UID> --yes
@@ -639,9 +640,9 @@ own.
   the version your Organization's cloud account holds, and how the two
   compare: "Update available", "Update pending", "Update running", "Update
   failed" with the reason, or "Up to date". "Your Organization" has the images
-  your Organization registered, each with its address and its state: "Not
-  built on yet" until a build is made on it, then "Ready", or "Failed" with the
-  reason.
+  your Organization registered, each with the type of repositories it is for,
+  its address and its state: "Not built on yet" until a build is made on it,
+  then "Ready", or "Failed" with the reason.
 - `update` copies the newest published version of the platform's base images
   into your Organization's cloud account. Nothing is rebuilt or redeployed. A
   branch named with `--branch`, which can be repeated, builds on the new
@@ -652,7 +653,10 @@ own.
   command prints its message. It needs the `cloud-tenancies.operate` action.
 - `register` registers an image of your Organization's own. `IMAGE` is the
   image's address in the registry of your Organization's cloud account, with a
-  tag or a digest; `--title` is required and `--description` is optional. The
+  tag or a digest; `--title` is required and `--description` is optional.
+  `--code-repository-type` is the type of repositories the image is for, and
+  `python` when it is not passed. Only `python` can be registered: the platform
+  refuses any other type, and the command prints its reason as written. The
   platform reads the image in your registry before it answers, which can take
   several seconds; when it cannot do so now, the command says to run it again.
   When the platform refuses the image, the command prints its reason as
@@ -668,13 +672,20 @@ Every command accepts `--json` and `--timeout`. With `--json`, `list` prints
 `{"main_sequence": [...], "organization": [...]}`, `update` prints
 `{"started": true, "cloud_tenancy": {...}, "branch_uids": [...]}`, where
 `started` is `false` when there was nothing to copy, and `register` and
-`remove` print the image. A refused command prints the platform's message.
+`remove` print the image. Each of your Organization's images carries
+`code_repository_type`. A refused command prints the platform's message.
 
 ### An image of your own
 
 An image of your own needs Linux for amd64 processors, a shell, and Python 3.13
 or newer with pip. Registering runs nothing: the first build made on the image
 checks it, and `list` then shows it as "Ready" or "Failed".
+
+An image is registered for one type of repositories, which `list` shows in the
+"Type" column. Only `python` can be registered. A branch can select the image
+only when its repository is of that type: a `python` image is for `python` and
+`python_vite` repositories, and the platform refuses the selection for any
+other repository.
 
 A registered image is one digest. A new build of your image is registered as a
 new image, and you move the branches to it yourself. A repository built on your
@@ -699,7 +710,9 @@ print(branch.organization_base_image.title)
 The same operations are available as `CodeRepositoryBaseImage.filter()`,
 `OrganizationBaseImage.filter()`, `OrganizationBaseImage.create()`,
 `OrganizationBaseImage.delete()` and `CloudTenancy.update_images()` in
-`mainsequence.client`. See
+`mainsequence.client`. `OrganizationBaseImage.create()` takes
+`code_repository_type`, `python` by default, and every `OrganizationBaseImage`
+reads it. See
 [Dependencies and the deployed image](../knowledge/cli.md#dependencies-and-the-deployed-image).
 
 ## Agents
