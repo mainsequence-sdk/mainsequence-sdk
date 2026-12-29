@@ -41,6 +41,16 @@ class GitHubOrganization(BasePydanticModel, BaseObjectOrm):
 
 
 class CodeRepositoryBaseImage(BasePydanticModel, BaseObjectOrm):
+    """A base image Main Sequence publishes for code repositories to build on.
+
+    `filter()` lists the published images; `code_repository_type` limits the
+    list to one repository type. The update fields say how the copy in the
+    Organization's cloud account compares with the newest published version;
+    `CloudTenancy.update_images()` copies the newest versions there. A base
+    image nested in another object, such as a branch's `default_base_image`,
+    carries fewer fields, so every field but the UID is optional.
+    """
+
     uid: str
     latest_digest: str | None = None
     digest: str | None = None
@@ -53,9 +63,218 @@ class CodeRepositoryBaseImage(BasePydanticModel, BaseObjectOrm):
     description: str = ""
     title: str = ""
     tags: list[str] | None = None
+    version: str | None = Field(
+        None,
+        description="Newest published version of the image, for example `v3.3.28`.",
+    )
+    tenancy_version: str | None = Field(
+        None,
+        description="Version the caller's cloud account holds, `None` when it holds none.",
+    )
+    update_available: bool | None = Field(
+        None,
+        description="Whether a newer published version can be copied to the cloud account.",
+    )
+    update_status: OpenValueSet[Literal["", "pending", "running", "succeeded", "failed"]] | None = (
+        Field(
+            None,
+            description=(
+                "State of the last copy to the cloud account: `pending`, `running`, "
+                "`succeeded` or `failed`; empty when none was asked for."
+            ),
+        )
+    )
+    update_error: str | None = Field(
+        None,
+        description="Why the last copy failed; empty when it did not fail.",
+    )
 
     def __str__(self):
         return yaml.safe_dump(self.model_dump(), sort_keys=False, default_flow_style=False)
+
+
+class OrganizationBaseImage(BasePydanticModel, BaseObjectOrm):
+    """A base image of the Organization's own, registered for its Python repositories to build on.
+
+    The image lives in the registry of the Organization's cloud account. It
+    needs Linux for amd64 processors, a shell, and Python 3.13 or newer with
+    pip. Registering runs nothing: the platform reads the image's address and
+    records its digest, and the first build made on the image checks it. Until
+    then `check_status` is `pending`; afterwards it is `ready`, or `failed`
+    with the reason in `check_detail`.
+
+    A registered image is one digest. A new build of the image is registered as
+    a new `OrganizationBaseImage`, and the branches that should build on it are
+    moved to it one by one. A branch selects an image by sending
+    `organization_base_image_uid` in `CodeRepositoryBranch.patch()`, and reads
+    the selected image in `organization_base_image`. A repository built on an
+    Organization's own image runs whatever that image holds, and needs a
+    `requirements.txt` or `pyproject.toml` at its root.
+
+    `create()` registers an image and needs the `cloud-tenancies.manage_base_images`
+    action, which Organization administrators hold. `delete()` removes the image
+    from the platform only: it stays in the registry, and what was built on it
+    keeps running. The platform refuses to remove an image while branches build
+    on it, with `BadRequestError`.
+    """
+
+    ENDPOINT: ClassVar[str] = "organization-base-images"
+    FILTERSET_FIELDS: ClassVar[dict[str, list[str]]] = {
+        "search": ["exact"],
+    }
+    FILTER_VALUE_NORMALIZERS: ClassVar[dict[str, str]] = {
+        "search": "str",
+    }
+
+    uid: str = Field(..., description="Public UID of the registered base image.")
+    title: str = Field("", description="Name the Organization gave the image.")
+    description: str = Field("", description="What the image is for.")
+    image: str = Field(
+        "",
+        description="Address of the image in the registry of the Organization's cloud account.",
+    )
+    digest: str | None = Field(None, description="Digest the registration recorded.")
+    runtime: str | None = Field(None, description="Runtime the image provides.")
+    tags: list[str] | None = Field(None, description="Registry tags recorded for the image.")
+    check_status: OpenValueSet[Literal["pending", "ready", "failed"]] | None = Field(
+        None,
+        description=(
+            "`pending` until a build is made on the image, then `ready`, or `failed` "
+            "with the reason in `check_detail`."
+        ),
+    )
+    check_detail: str | None = Field(None, description="Why the check failed.")
+    checked_at: datetime.datetime | None = Field(
+        None, description="When the image was last checked."
+    )
+    creation_date: datetime.datetime | None = Field(
+        None, description="When the image was registered."
+    )
+
+    @classmethod
+    def create(
+        cls,
+        *,
+        image: str,
+        title: str,
+        description: str = "",
+        timeout: int | None = None,
+    ) -> OrganizationBaseImage:
+        """
+        Register one image of the Organization's own as a base image.
+
+        Parameters
+        ----------
+        image:
+            Address of the image in the registry of the Organization's cloud
+            account, with a tag or a digest.
+        title:
+            Name to show for the image.
+        description:
+            What the image is for.
+        timeout:
+            Optional request timeout in seconds. The platform reads the
+            registry before it answers, which can take several seconds.
+
+        Raises
+        ------
+        BadRequestError
+            The platform refused the image; `payload["detail"]` lists the
+            reasons in plain words.
+        PermissionDeniedError
+            The caller lacks `cloud-tenancies.manage_base_images`.
+        ServerError
+            With status `503`, the registry could not be read in time: try again.
+        """
+        return super().create(
+            title=title,
+            description=description,
+            image=image,
+            timeout=timeout,
+        )
+
+    def __str__(self):
+        return yaml.safe_dump(self.model_dump(), sort_keys=False, default_flow_style=False)
+
+
+class CloudTenancy(BasePydanticModel, BaseObjectOrm):
+    """A cloud account connected to the Organization, where its workloads and images live.
+
+    The model carries what choosing an account needs. `update_images()` is only
+    possible while `status` is `active`; the platform refuses it otherwise.
+    """
+
+    ENDPOINT: ClassVar[str] = "cloud-tenancies"
+
+    uid: str = Field(..., description="Public UID of the cloud account.")
+    name: str | None = Field(None, description="Name of the cloud account.")
+    display_name: str | None = Field(None, description="Name to show for the cloud account.")
+    provider: str | None = Field(None, description="Cloud provider of the account.")
+    provider_tenancy_id: str | None = Field(
+        None, description="The provider's own identifier of the account."
+    )
+    status: str | None = Field(None, description="State of the account, `active` when usable.")
+
+    def update_images(
+        self,
+        *,
+        branch_uids: list[str] | None = None,
+        timeout: int | None = None,
+    ) -> CloudTenancyImageUpdate:
+        """
+        Copy the newest published versions of the platform's base images into this cloud account.
+
+        Nothing is rebuilt or redeployed. The branches named in `branch_uids`
+        build on the new version from their next build; every other branch
+        keeps the version it builds on.
+
+        Parameters
+        ----------
+        branch_uids:
+            UIDs of the branches that move to the new version. May be empty.
+        timeout:
+            Optional request timeout in seconds.
+
+        Returns
+        -------
+        CloudTenancyImageUpdate
+            `started` is `True` when a copy started and `False` when there was
+            nothing to copy; `cloud_tenancy` is the account as the platform
+            answered it.
+
+        Raises
+        ------
+        PermissionDeniedError
+            The caller lacks `cloud-tenancies.operate`.
+        """
+        payload = {"branch_uids": [str(uid) for uid in (branch_uids or [])]}
+        url = f"{type(self).get_object_url()}/{self._public_detail_reference()}/update-images/"
+        r = make_request(
+            s=type(self).build_session(),
+            loaders=type(self).LOADERS,
+            r_type="POST",
+            url=url,
+            payload={"json": payload},
+            time_out=timeout,
+        )
+        if r.status_code not in (200, 202):
+            raise_for_response(r, payload=payload)
+        return CloudTenancyImageUpdate(
+            started=r.status_code == 202,
+            cloud_tenancy=type(self)(**r.json()),
+        )
+
+    def __str__(self):
+        return yaml.safe_dump(self.model_dump(), sort_keys=False, default_flow_style=False)
+
+
+class CloudTenancyImageUpdate(BasePydanticModel):
+    """The platform's answer to `CloudTenancy.update_images()`."""
+
+    started: bool = Field(
+        ..., description="`True` when a copy started, `False` when there was nothing to copy."
+    )
+    cloud_tenancy: CloudTenancy = Field(..., description="The cloud account, as answered.")
 
 
 class CodeRepositoryNameValidationNormalized(BasePydanticModel):
@@ -533,6 +752,14 @@ class CodeRepositoryBranch(AccessManagedObjectMixin, BasePydanticModel, BaseObje
     organization_environment_uid: str | None = None
     organization_environment_name: str | None = None
     default_base_image: CodeRepositoryBaseImage
+    organization_base_image: OrganizationBaseImage | None = Field(
+        None,
+        description=(
+            "The Organization's own base image the branch builds on, `None` when it "
+            "builds on a base image the platform publishes. Select one by sending "
+            "`organization_base_image_uid` in `patch()`."
+        ),
+    )
     github_repository_binding_uid: str | None = None
     latest_git_version: str = ""
     is_initialized: bool

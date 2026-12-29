@@ -4,6 +4,42 @@ All notable changes to this project should be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows versioned releases.
 
+## [9.0.56] - 2026-12-28
+
+**Base images.** New `mainsequence base-images` commands for the images code repositories build
+on: the ones Main Sequence publishes, and images of the Organization's own.
+
+- `base-images list` prints two groups: "Main Sequence", the base images the platform publishes
+  with their newest version, the version the Organization's cloud account holds and whether an
+  update can be copied; and "Your Organization", the images the Organization registered, each
+  "Not built on yet", "Ready" or "Failed" with the reason.
+- `base-images update` copies the newest published versions into the Organization's cloud
+  account. Nothing is rebuilt or redeployed; a branch named with `--branch` builds on the new
+  version from its next build. With several cloud accounts it asks for `--cloud <UID>`. It needs
+  the `cloud-tenancies.operate` action.
+- `base-images register IMAGE --title TITLE` registers an image of the Organization's own for
+  its Python repositories: Linux for amd64 processors, a shell, and Python 3.13 or newer with
+  pip. Registering runs nothing; the first build made on the image checks it. It needs the
+  `cloud-tenancies.manage_base_images` action, which Organization administrators hold.
+- `base-images remove UID` takes a registered image off the platform only: it stays in the
+  registry and what was built on it keeps running.
+- When the platform refuses a registration or a removal, the command prints its reason as
+  written. Every command accepts `--json` and `--timeout`.
+
+In `mainsequence.client`:
+
+- New `OrganizationBaseImage`, with `filter()`, `get_by_uid()`, `create()` and `delete()` on
+  `/api/v1/organization-base-images/`, and new `CloudTenancy`, whose `update_images()` posts to
+  `/api/v1/cloud-tenancies/{uid}/update-images/` and returns a `CloudTenancyImageUpdate`.
+- `CodeRepositoryBaseImage` reads `version`, `tenancy_version`, `update_available`,
+  `update_status` and `update_error`. All five are optional.
+- `CodeRepositoryBranch` reads `organization_base_image`, the Organization's own image the
+  branch builds on, `None` on a base image the platform publishes. A branch selects one by
+  sending `organization_base_image_uid`, for example with `CodeRepositoryBranch.patch_by_uid()`.
+
+The commands need a platform that serves these routes; an earlier platform answers `404`. The
+CLI reference describes them under "Base images".
+
 ## [9.0.55] - 2026-12-28
 
 **Local CodeRepository checkouts are created in `<base>/<organization>/code-repositories/`.**

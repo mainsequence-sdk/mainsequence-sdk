@@ -71,6 +71,8 @@ def failing_sdk_client(cli_mod, monkeypatch):
             ["code-repository", "resources", "access", "list", RELEASE_UID],
             "ResourceRelease access fetch failed",
         ),
+        (["base-images", "list"], "Base images fetch failed"),
+        (["base-images", "update"], "Cloud accounts fetch failed"),
     ],
     ids=[
         "teams",
@@ -87,6 +89,8 @@ def failing_sdk_client(cli_mod, monkeypatch):
         "code-repository-access",
         "job-access",
         "resource-release-access",
+        "base-images",
+        "cloud-accounts",
     ],
 )
 def test_a_failed_sdk_call_is_described_once(
