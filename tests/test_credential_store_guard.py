@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib
 import os
+import re
 import subprocess
 import sys
 
@@ -162,8 +163,9 @@ def test_a_test_that_goes_to_the_store_fails(tmp_path):
     )
 
     assert result.returncode == pytest.ExitCode.TESTS_FAILED, result.stdout + result.stderr
-    # The body of `test_login` passes; what it did fails it when it ends.
-    assert "2 passed, 1 error" in result.stdout
+    # The body of `test_login` passes; what it did fails it when it ends. The
+    # summary line also counts warnings when an installed package emits one.
+    assert re.search(r"2 passed(, \d+ warnings?)?, 1 error", result.stdout), result.stdout
     assert "ERROR at teardown of test_login" in result.stdout
     assert "This test went to the OS credential store (macOS Keychain)" in result.stdout
 
