@@ -18,6 +18,40 @@ from . import utils
 from .exceptions import raise_for_response
 
 
+def _file_part(
+    part_type: str,
+    what: str,
+    data: bytes | bytearray | memoryview | None,
+    path: str | os.PathLike[str] | None,
+    media_type: str | None,
+) -> dict[str, str]:
+    """A part that holds a file, given as bytes or as a path; ``what`` names it in errors."""
+    if (data is None) == (path is None):
+        raise ValueError(
+            f"Give the {what} as data (its bytes) or as path (a file): one of the two."
+        )
+    if path is not None:
+        if media_type is None:
+            media_type, encoding = mimetypes.guess_file_type(path)
+            if media_type is None or encoding is not None:
+                raise ValueError(
+                    f"The media type of {os.fspath(path)!r} cannot be told from its name; "
+                    "pass media_type."
+                )
+        data = Path(path).read_bytes()
+    elif not isinstance(data, (bytes, bytearray, memoryview)):
+        raise TypeError(
+            f"data must be the {what}'s bytes, not {type(data).__name__}; pass a file as path=."
+        )
+    elif media_type is None:
+        raise ValueError(f"media_type is required when the {what} is given as bytes.")
+    return {
+        "type": part_type,
+        "media_type": media_type,
+        "data": base64.b64encode(data).decode("ascii"),
+    }
+
+
 def inference_image_part(
     data: bytes | bytearray | memoryview | None = None,
     *,
@@ -33,28 +67,24 @@ def inference_image_part(
     standard base64. Which media types and sizes are accepted is decided by the
     platform, not here. No error raised here holds the image's bytes.
     """
-    if (data is None) == (path is None):
-        raise ValueError("Give the image as data (its bytes) or as path (a file): one of the two.")
-    if path is not None:
-        if media_type is None:
-            media_type, encoding = mimetypes.guess_file_type(path)
-            if media_type is None or encoding is not None:
-                raise ValueError(
-                    f"The media type of {os.fspath(path)!r} cannot be told from its name; "
-                    "pass media_type."
-                )
-        data = Path(path).read_bytes()
-    elif not isinstance(data, (bytes, bytearray, memoryview)):
-        raise TypeError(
-            f"data must be the image's bytes, not {type(data).__name__}; pass a file as path=."
-        )
-    elif media_type is None:
-        raise ValueError("media_type is required when the image is given as bytes.")
-    return {
-        "type": "image",
-        "media_type": media_type,
-        "data": base64.b64encode(data).decode("ascii"),
-    }
+    return _file_part("image", "image", data, path, media_type)
+
+
+def inference_pdf_part(
+    data: bytes | bytearray | memoryview | None = None,
+    *,
+    path: str | os.PathLike[str] | None = None,
+) -> dict[str, str]:
+    """One PDF part for a ``user`` message of :meth:`InferenceClient.complete`.
+
+    Give the PDF as ``data``, its bytes, or as ``path``, a file to read. The
+    bytes are sent as they are, in standard base64, with the media type
+    ``application/pdf``, whatever the file is named. The file is not opened as
+    a PDF: its pages, its size, whether it is a PDF at all and whether the
+    selected model reads PDFs are decided by the platform, not here. No error
+    raised here holds the PDF's bytes.
+    """
+    return _file_part("document", "PDF", data, path, "application/pdf")
 
 
 class InferenceResult(BaseModel):
@@ -103,10 +133,12 @@ class InferenceClient:
     pass through this client. Optional provider options retain native JSON values.
 
     A message's ``content`` is a string, or on a ``user`` message an ordered list
-    of parts: ``{"type": "text", "text": ...}`` and the image parts that
-    :func:`inference_image_part` builds. The parts are sent in the order given.
-    The platform decides which media types, how many images and which sizes it
-    accepts; this client checks none of them.
+    of parts: ``{"type": "text", "text": ...}``, the image parts that
+    :func:`inference_image_part` builds and the PDF part that
+    :func:`inference_pdf_part` builds. The parts are sent in the order given.
+    The platform decides which media types it accepts, how many images and
+    PDFs, how large and how long, and which models read them; this client
+    checks none of that.
     """
 
     def __init__(self, *, organization_environment_uid: str | UUID | None = None):

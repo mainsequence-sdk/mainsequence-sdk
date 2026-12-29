@@ -4,6 +4,30 @@ All notable changes to this project should be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows versioned releases.
 
+## [9.0.57] - 2026-12-29
+
+**Recorded inference with a PDF.** On a `user` message of `InferenceClient.complete()`, the
+ordered list of parts may hold a PDF as it is, next to text and image parts, so a model that
+reads PDFs takes the original file in one request, with or without `response_schema`:
+
+- The part is `{"type": "document", "media_type": "application/pdf", "data": "<base64>"}`. The
+  parts are sent in the order given.
+- New `inference_pdf_part()` in `mainsequence.client` builds the part in standard base64, from
+  bytes with `inference_pdf_part(data)` or from a file with `inference_pdf_part(path="report.pdf")`.
+  The media type is always `application/pdf`, whatever the file is named. The helper does not open
+  the PDF.
+- The client checks no page count, size or number of PDFs and holds no list of models. The
+  platform decides them, and a request it refuses raises `BadRequestError` with the platform's
+  reason, after one request.
+- The client never turns a PDF into images and never sends a refused PDF again in another form.
+  For a model that does not read PDFs, rendered image parts remain the way, chosen by the caller
+  before sending.
+- PDF data is not written to the SDK's logs or to the messages of the exceptions it raises.
+- A call with only text and image parts sends the same request as before. Idempotency is
+  unchanged: the same body and key replay the recorded result, and the client does not retry.
+
+It needs a platform that accepts PDF parts. The guide describes it under "PDF parts".
+
 ## [9.0.56] - 2026-12-28
 
 **Base images.** New `mainsequence base-images` commands for the images code repositories build

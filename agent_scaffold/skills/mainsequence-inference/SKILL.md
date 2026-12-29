@@ -1,6 +1,6 @@
 ---
 name: mainsequence-inference
-description: Use the Main Sequence Python SDK for direct recorded model completions and structured extraction from text or images, with thinking levels, provider-native options, conversation history and safe replay. Use for model calls that do not need an Agent or A2A session.
+description: Use the Main Sequence Python SDK for direct recorded model completions and structured extraction from text, images or PDFs, with thinking levels, provider-native options, conversation history and safe replay. Use for model calls that do not need an Agent or A2A session.
 ---
 
 # Main Sequence Recorded Inference
@@ -78,8 +78,9 @@ provider management remains with the existing provider clients.
 ## Construct a completion envelope
 
 Every call supplies complete ordered messages: `system`, `user`, `assistant`.
-A message's `content` is text; a `user` message may instead hold ordered text
-and image parts (see "Send images with the question").
+A message's `content` is text; a `user` message may instead hold ordered text,
+image and PDF parts (see "Send images with the question" and "Send a PDF with
+the question").
 Earlier requests are never automatically prepended. An omitted `conversation_uid`
 creates a conversation; an existing UID groups another independent request with
 its own full context. Each new logical call needs its own idempotency key.
@@ -111,9 +112,9 @@ def extract_weight(client, document, *, idempotency_key, conversation_uid=None):
 `metadata` and `conversation_uid` are optional. Metadata is recorded content,
 not authorization or a credential selector. Keep sensitive payloads out of logs.
 The current contract accepts bounded text/JSON and, on a platform that accepts
-image parts, images on a `user` message. It does not execute tools, stream, fetch
-document URLs or take other files: extract a document's text first, or send its
-pages as images when it has no text layer.
+them, image and PDF parts on a `user` message. It does not execute tools, stream,
+fetch document URLs or take other files: for another kind of document, extract
+its text first, or send its pages as images when it has no text layer.
 
 Only consume `result.output["content"]` when `result.status == "completed"`,
 `result.content_available` is true, and `result.output` is present.
@@ -182,6 +183,87 @@ def read_invoice(client, page_paths, *, idempotency_key):
   image parts, report it. An earlier platform answers `400` with the reason
   "Not a valid string." on the message's `content`. Do not fall back to a
   direct provider call.
+
+## Send a PDF with the question
+
+For a model that reads PDFs, send the file as it is in place of its rendered
+pages. On a `user` message, a part
+`{"type": "document", "media_type": "application/pdf", "data": "<base64>"}`
+takes its place in the ordered list, among text and image parts. Build it with
+`mainsequence.client.inference_pdf_part`; do not write the base64 yourself.
+
+```python
+from mainsequence.client import inference_pdf_part
+
+
+def with_page(value_type):
+    return {
+        "type": "object",
+        "properties": {"value": {"type": value_type}, "page": {"type": "integer"}},
+        "required": ["value", "page"],
+        "additionalProperties": False,
+    }
+
+
+def read_report(client, pdf_path, *, provider, model, idempotency_key):
+    # provider/model: an available catalog selection that reads PDFs.
+    return client.complete(
+        provider=provider,
+        model=model,
+        messages=[
+            {
+                "role": "system",
+                "content": "Read the report. Answer only from its pages. "
+                "Count pages from 1, in the order of the file.",
+            },
+            {
+                "role": "user",
+                "content": [
+                    inference_pdf_part(path=pdf_path),
+                    {"type": "text", "text": "Give the report's reference and its total."},
+                ],
+            },
+        ],
+        response_schema={
+            "type": "object",
+            "properties": {"reference": with_page("string"), "total": with_page("number")},
+            "required": ["reference", "total"],
+            "additionalProperties": False,
+        },
+        idempotency_key=idempotency_key,
+    )
+```
+
+- From bytes: `inference_pdf_part(data)`. From a file:
+  `inference_pdf_part(path=...)`. The media type is always `application/pdf`,
+  whatever the file is named. The bytes are sent unchanged: the helper does not
+  open the PDF, count its pages or measure it.
+- Ask for the page of each value in `response_schema`, as above, when the
+  answer must be checked against the file.
+- The platform decides which PDFs it accepts and which models read them. The
+  client has no page, size or count limit and no model list, and application
+  code should not hard-code a copy of those rules in front of the call. A
+  request the platform refuses raises `BadRequestError` (HTTP 400) with the
+  platform's reason; `error.payload` holds its answer. Report that reason and
+  correct the request; do not send it again unchanged.
+- For a model that does not read PDFs, rendered pages remain the way: render
+  the pages yourself and send them as image parts (see "Send images with the
+  question"). Decide this before sending, when the model is selected. The
+  client never turns a PDF into images and never sends a refused PDF again in
+  another form; do not write code that does so after a refusal without the
+  caller asking for it.
+- The PDF is part of the envelope. A replay needs the same bytes in the same
+  place and the same key, so keep the file you sent; a PDF saved or exported
+  again is a changed envelope (409).
+- The client writes no PDF data to its logs or exception messages. Keep it out
+  of your own logs as well: log the file name or a digest, not the part.
+- If the installed SDK lacks `inference_pdf_part`, or the platform refuses PDF
+  parts, report it. Do not fall back to a direct provider call.
+
+<!-- PENDING (#307), limits: where the platform states the limits on pages, on size and on the number of PDFs in a request. -->
+<!-- PENDING (#307), models: which models read PDFs. -->
+<!-- PENDING (#307), how a caller sees it: what the platform's model catalog publishes per model, and how to read it before sending. -->
+<!-- PENDING (#307), what a result holds: what `result.input` and every later read of the request hold in the place of a PDF part. -->
 
 ## Thinking and native provider options
 
@@ -287,7 +369,7 @@ even if a response arrives after deletion. Do not schedule automatic deletion.
 ## Verify an integration
 
 Mock the provider-facing boundary or SDK transport for local tests. Check the
-chosen thinking/native envelope, the order of text and image parts, parsed
+chosen thinking/native envelope, the order of text, image and PDF parts, parsed
 structured result, stable retry identity,
 pending/error handling and history retrieval. Make a live provider call only
 when the task authorizes it and the existing account is ready; a successful call

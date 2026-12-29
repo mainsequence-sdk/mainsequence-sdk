@@ -23,6 +23,9 @@ from .inference import (
 from .inference import (
     inference_image_part as inference_image_part,
 )
+from .inference import (
+    inference_pdf_part as inference_pdf_part,
+)
 from .models_foundry import *  # noqa: F403
 from .models_helpers import *  # noqa: F403
 from .models_user import *  # noqa: F403

@@ -89,7 +89,8 @@ parts. A part is one of:
 ```
 
 The parts are sent in the order you give them, so a model reads page 1 before
-page 2. `system` and `assistant` messages keep a string.
+page 2. `system` and `assistant` messages keep a string. A third part holds a
+PDF as it is: see [PDF parts](#pdf-parts).
 
 `inference_image_part()` builds an image part, with the image in standard
 base64:
@@ -187,6 +188,124 @@ Image parts need a platform that accepts them; an earlier platform answers `400`
 with the reason "Not a valid string." on the message's `content`, raised as
 `BadRequestError`.
 
+## PDF parts
+
+On a `user` message, the list of parts may also hold a PDF as it is, for a model
+that reads PDFs:
+
+```python
+{"type": "document", "media_type": "application/pdf", "data": "<base64>"}
+```
+
+The PDF part takes its place in the order you give, among text and image parts.
+
+`inference_pdf_part()` builds it, with the file in standard base64:
+
+```python
+from mainsequence.client import inference_pdf_part
+
+inference_pdf_part(pdf_bytes)  # from bytes
+inference_pdf_part(path="report.pdf")  # from a file
+```
+
+- The media type is always `application/pdf`, whatever the file is named.
+- The bytes are sent as they are. The helper does not open the PDF: it counts
+  no pages, measures nothing and does not check that the bytes are a PDF. The
+  first argument is never read as a path or as base64 text.
+
+This example reads two values from a nine-page report in which some pages are
+scans with no text layer: the reference is on page 1 and the total on page 9.
+The `response_schema` asks for each value together with the page it was read
+from, so a reader can check the answer against the file.
+
+```python
+from uuid import uuid4
+
+from mainsequence.client import InferenceClient, inference_pdf_part
+
+
+def with_page(value_type):
+    return {
+        "type": "object",
+        "properties": {"value": {"type": value_type}, "page": {"type": "integer"}},
+        "required": ["value", "page"],
+        "additionalProperties": False,
+    }
+
+
+client = InferenceClient(organization_environment_uid="<authorized-environment-uuid>")
+key = str(uuid4())  # Persist this with the document before sending.
+result = client.complete(
+    provider="<provider>",
+    model="<model>",  # Select a model in your catalog that reads PDFs.
+    messages=[
+        {
+            "role": "system",
+            "content": "Read the report. Answer only from its pages. "
+            "Count pages from 1, in the order of the file.",
+        },
+        {
+            "role": "user",
+            "content": [
+                inference_pdf_part(path="report.pdf"),
+                {"type": "text", "text": "Give the report's reference and its total."},
+            ],
+        },
+    ],
+    response_schema={
+        "type": "object",
+        "properties": {"reference": with_page("string"), "total": with_page("number")},
+        "required": ["reference", "total"],
+        "additionalProperties": False,
+    },
+    idempotency_key=key,
+)
+report = result.output["content"]
+# {"reference": {"value": "...", "page": 1}, "total": {"value": ..., "page": 9}}
+```
+
+PDF parts need a platform that accepts them. A platform that does not refuses
+the request, and the client raises `BadRequestError` (HTTP 400) with the
+platform's reason.
+
+### What the platform decides
+
+The platform decides which PDFs it accepts and which models read them. The
+client keeps no copy of these rules and checks none of them: it has no limit on
+pages, size or the number of PDFs, and no list of models. It sends the request
+as you built it, once, and a request the platform refuses raises
+`BadRequestError` (HTTP 400). The error's message holds the platform's reason,
+and `error.payload` holds the platform's answer. Correct the request before
+sending it again.
+
+<!-- PENDING (#307), limits: where the platform states the limits on pages, on size and on the number of PDFs in a request. Not stated here until the platform serves them. -->
+
+<!-- PENDING (#307), models: which models read PDFs. Not stated here until the platform serves it. -->
+
+<!-- PENDING (#307), how a caller sees it: what the platform's model catalog publishes per model, and how to read it before sending. Not stated here until the platform serves it. -->
+
+### A model that does not read PDFs
+
+For a model that does not read PDFs, rendered pages remain the way: render the
+pages to images yourself and send them as image parts, as in
+[Text and image parts](#text-and-image-parts). You make that choice before
+sending, when you select the model. The client sends a PDF part to whichever
+model you name. It never turns a PDF into images, and it never sends a refused
+PDF again in another form.
+
+### Replay and logs
+
+The PDF is part of the request body. To replay a request, send the same bytes
+in the same place among the parts with the same idempotency key. A PDF that was
+saved or exported again is a different body, even when its pages look the same,
+and the same key with a different body raises `ConflictError` (HTTP 409). Keep
+the file you sent.
+
+The SDK writes no PDF data to its logs or to the messages of the exceptions it
+raises.
+
+<!-- PENDING (#307), what a result holds: what `result.input`, a replay, `client.request()` and `client.history()` hold in the place of a PDF part. Not stated here until the platform serves it. -->
+
 ## Provider controls
 
 Recorded inference supports these provider families, all with the same envelope:
@@ -264,7 +383,7 @@ during an active call is not recreated by the eventual provider response.
 ## Agent scaffold skill
 
 The SDK bundles `agent_scaffold/skills/mainsequence-inference/SKILL.md`.
-It explains client/Environment setup, full-context messages, image parts, thinking levels,
+It explains client/Environment setup, full-context messages, image and PDF parts, thinking levels,
 native options for OpenAI/Anthropic/Meta/Ollama/OpenRouter, provider storage versus
 Main Sequence history, structured results, idempotent replay, inspection and
 explicit deletion. The scaffold's managed instructions route direct model work

@@ -1,5 +1,6 @@
 import base64
 import hashlib
+import inspect
 import json
 import logging
 import traceback
@@ -250,10 +251,11 @@ def test_completion_preserves_pending_replay_before_credential_confirmation(tran
     assert answer.status == "admitted"
 
 
-# Text and image parts
+# Text, image and PDF parts
 
 PAGE_1 = b"\x89PNG\r\n\x1a\n" + bytes(range(256))
 PAGE_2 = b"\x89PNG\r\n\x1a\n" + bytes(reversed(range(256)))
+REPORT = b"%PDF-1.7\n" + bytes((7 * i + 3) % 256 for i in range(2048)) + b"\n%%EOF\n"
 SCHEMA = {
     "type": "object",
     "properties": {"reference": {"type": "string"}, "total": {"type": "number"}},
@@ -277,14 +279,61 @@ def two_pages():
     ]
 
 
-def holds_image_data(text):
-    """Whether ``text`` holds a piece of an image of ``two_pages``, encoded or raw."""
-    for page in (PAGE_1, PAGE_2):
-        encoded = base64.b64encode(page).decode("ascii")
-        pieces = (encoded[:32], encoded[100:132], encoded[-32:], repr(page)[2:34])
+def with_page(value_type):
+    return {
+        "type": "object",
+        "properties": {"value": {"type": value_type}, "page": {"type": "integer"}},
+        "required": ["value", "page"],
+        "additionalProperties": False,
+    }
+
+
+PAGED_SCHEMA = {
+    "type": "object",
+    "properties": {"reference": with_page("string"), "total": with_page("number")},
+    "required": ["reference", "total"],
+    "additionalProperties": False,
+}
+
+
+def report_and_a_page():
+    return [
+        {"role": "system", "content": "Read the report."},
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "The report:"},
+                inference.inference_pdf_part(REPORT),
+                {"type": "text", "text": "Its cover, photographed:"},
+                inference.inference_image_part(PAGE_1, media_type="image/png"),
+                {"type": "text", "text": "Give the reference and the total, each with its page."},
+            ],
+        },
+    ]
+
+
+def holds_data(text, *files):
+    """Whether ``text`` holds a piece of one of ``files``, encoded or raw."""
+    for file in files:
+        encoded = base64.b64encode(file).decode("ascii")
+        pieces = (encoded[:32], encoded[100:132], encoded[-32:], repr(file)[2:34])
         if any(piece in text for piece in pieces):
             return True
     return False
+
+
+def holds_image_data(text):
+    """Whether ``text`` holds a piece of an image of ``two_pages``, encoded or raw."""
+    return holds_data(text, PAGE_1, PAGE_2)
+
+
+def holds_pdf_data(text):
+    """Whether ``text`` holds a piece of the PDF of ``report_and_a_page``, encoded or raw."""
+    return holds_data(text, REPORT)
+
+
+def holds_file_data(text):
+    return holds_image_data(text) or holds_pdf_data(text)
 
 
 class _Events:
@@ -415,6 +464,71 @@ def test_parts_reach_the_endpoint_in_the_order_given_with_a_schema(endpoint):
     assert messages == two_pages()
 
 
+def test_a_text_and_image_call_sends_the_same_body_as_before(endpoint):
+    # The parts are written out here, not built: this is the request as it was sent before
+    # there was a PDF part, key for key and byte for byte.
+    page_1 = {
+        "type": "image",
+        "media_type": "image/png",
+        "data": base64.b64encode(PAGE_1).decode("ascii"),
+    }
+    page_2 = {
+        "type": "image",
+        "media_type": "image/png",
+        "data": base64.b64encode(PAGE_2).decode("ascii"),
+    }
+    messages = [
+        {"role": "system", "content": "Read the invoice."},
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "Page 1:"},
+                page_1,
+                {"type": "text", "text": "Page 2:"},
+                page_2,
+            ],
+        },
+    ]
+    assert two_pages() == messages
+    assert [list(part) for part in two_pages()[1]["content"]] == [
+        ["type", "text"],
+        ["type", "media_type", "data"],
+        ["type", "text"],
+        ["type", "media_type", "data"],
+    ]
+    with endpoint(answer_json(200, result())) as calls:
+        client = inference.InferenceClient()
+        client.complete(
+            provider="openai",
+            model="configured-model",
+            messages=two_pages(),
+            idempotency_key="one",
+        )
+        client.complete(
+            provider="openai",
+            model="configured-model",
+            messages=two_pages(),
+            idempotency_key="two",
+            conversation_uid=CONVERSATION,
+            response_schema=SCHEMA,
+            metadata={"operation": "invoice"},
+        )
+    [(_, _, first), (_, _, second)] = calls
+    assert first.decode("utf-8") == json.dumps(
+        {"provider": "openai", "model": "configured-model", "messages": messages}
+    )
+    assert second.decode("utf-8") == json.dumps(
+        {
+            "provider": "openai",
+            "model": "configured-model",
+            "messages": messages,
+            "conversation_uid": CONVERSATION,
+            "response_schema": SCHEMA,
+            "metadata": {"operation": "invoice"},
+        }
+    )
+
+
 def test_a_result_describes_each_image_in_place_of_its_data(transport):
     session, response, _ = transport
     # What is read back for the request of `two_pages`: text as sent, an image as its description.
@@ -497,7 +611,7 @@ def test_an_image_part_from_bytes():
 
 
 @pytest.mark.parametrize("size", [0, 1, 2, 3, 4, 5, 57, 58, 100_000])
-def test_an_image_part_holds_canonical_base64(tmp_path, size):
+def test_an_image_or_pdf_part_holds_canonical_base64(tmp_path, size):
     # Padded, on one line, with nothing in front: encoding it again gives the same text.
     image = bytes(range(256)) * (size // 256) + bytes(range(size % 256))
     path = tmp_path / "page.png"
@@ -505,6 +619,8 @@ def test_an_image_part_holds_canonical_base64(tmp_path, size):
     for part in (
         inference.inference_image_part(image, media_type="image/png"),
         inference.inference_image_part(path=path),
+        inference.inference_pdf_part(image),
+        inference.inference_pdf_part(path=path),
     ):
         data = part["data"]
         assert base64.b64decode(data, validate=True) == image
@@ -613,7 +729,9 @@ def test_the_endpoint_decides_and_its_refusal_is_raised_with_its_reason(endpoint
             answer_json(
                 502,
                 result(
-                    status="failed", error_code="provider_error", input={"messages": two_pages()}
+                    status="failed",
+                    error_code="provider_error",
+                    input={"messages": two_pages() + report_and_a_page()},
                 ),
             ),
             inference.InferenceExecutionError,
@@ -631,8 +749,15 @@ def test_the_endpoint_decides_and_its_refusal_is_raised_with_its_reason(endpoint
         pytest.param(never_answer(), inference.InferenceTransportError, id="no-answer"),
     ],
 )
-def test_image_data_is_in_no_log_line_and_no_error_message(
-    endpoint, events, caplog, answer, error_type
+@pytest.mark.parametrize(
+    "build,crossed",
+    [
+        pytest.param(two_pages, holds_image_data, id="images"),
+        pytest.param(report_and_a_page, holds_pdf_data, id="pdf"),
+    ],
+)
+def test_image_and_pdf_data_is_in_no_log_line_and_no_error_message(
+    endpoint, events, caplog, answer, error_type, build, crossed
 ):
     caplog.set_level(logging.DEBUG)
     shown = ""
@@ -641,7 +766,7 @@ def test_image_data_is_in_no_log_line_and_no_error_message(
             inference.InferenceClient().complete(
                 provider="openai",
                 model="configured-model",
-                messages=two_pages(),
+                messages=build(),
                 response_schema=SCHEMA,
                 idempotency_key="stable",
                 timeout=0.3,
@@ -652,15 +777,15 @@ def test_image_data_is_in_no_log_line_and_no_error_message(
             shown = "".join(traceback.format_exception(error)) + repr(error)
         else:
             assert error_type is None
-    # The images did cross, once, so there was something to show.
+    # The files did cross, once, so there was something to show.
     [(_, _, sent)] = calls
-    assert holds_image_data(sent.decode("ascii"))
+    assert crossed(sent.decode("ascii"))
     [(_, (event,), fields)] = events.lines
     assert event.startswith("dependency.call.")
     assert fields["route"] == "/api/v1/inference/completions/"
-    assert not holds_image_data(repr(events.lines))
-    assert not holds_image_data(caplog.text + repr([record.__dict__ for record in caplog.records]))
-    assert not holds_image_data(shown)
+    assert not holds_file_data(repr(events.lines))
+    assert not holds_file_data(caplog.text + repr([record.__dict__ for record in caplog.records]))
+    assert not holds_file_data(shown)
 
 
 def test_a_body_that_cannot_be_sent_does_not_show_the_image(endpoint, events):
@@ -711,3 +836,250 @@ def test_an_unanswered_request_with_images_is_sent_once_and_keeps_its_key(endpoi
             )
         assert len(calls) == 1
     assert error.value.idempotency_key == "invoice-1"
+
+
+# PDF parts
+
+
+def pdf_part(pdf=REPORT):
+    """The part written out, as the request holds it."""
+    return {
+        "type": "document",
+        "media_type": "application/pdf",
+        "data": base64.b64encode(pdf).decode("ascii"),
+    }
+
+
+def test_a_pdf_part_from_bytes():
+    for data in (REPORT, bytearray(REPORT), memoryview(REPORT)):
+        part = inference.inference_pdf_part(data)
+        assert part == pdf_part()
+        assert list(part) == ["type", "media_type", "data"]
+    assert base64.b64decode(pdf_part()["data"], validate=True) == REPORT
+    # Standard base64: "+" and "/", with padding.
+    assert inference.inference_pdf_part(b"\xfb\xff\xfe")["data"] == "+//+"
+    assert inference.inference_pdf_part(b"\xfb")["data"] == "+w=="
+    assert mainsequence.client.inference_pdf_part is inference.inference_pdf_part
+
+
+def test_the_pdf_helper_takes_the_file_and_nothing_else():
+    # Bytes or a path, as for an image. No media type to give: a PDF has one.
+    parameters = inspect.signature(inference.inference_pdf_part).parameters
+    assert [(name, parameter.kind.name) for name, parameter in parameters.items()] == [
+        ("data", "POSITIONAL_OR_KEYWORD"),
+        ("path", "KEYWORD_ONLY"),
+    ]
+    assert [parameter.default for parameter in parameters.values()] == [None, None]
+
+
+@pytest.mark.parametrize("as_text", [False, True])
+@pytest.mark.parametrize(
+    "name", ["report.pdf", "REPORT.PDF", "report", "report.png", "report.pdf.gz", "r\u00e9sum\u00e9 2026.pdf"]
+)
+def test_a_pdf_part_from_a_path_whatever_the_file_is_named(tmp_path, name, as_text):
+    path = tmp_path / name
+    path.write_bytes(REPORT)
+    assert inference.inference_pdf_part(path=str(path) if as_text else path) == pdf_part()
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param(b"", id="empty"),
+        pytest.param(b"not a PDF at all", id="not-a-pdf"),
+        pytest.param(PAGE_1, id="an-image"),
+        pytest.param(REPORT[:20], id="cut-short"),
+        pytest.param(b"%PDF-1.7\n" + bytes(8 * 1024 * 1024), id="large"),
+    ],
+)
+def test_the_pdf_helper_checks_nothing_about_the_file(tmp_path, content):
+    # Not opened, not measured, not counted: the bytes are encoded as they are.
+    path = tmp_path / "report.pdf"
+    path.write_bytes(content)
+    for part in (inference.inference_pdf_part(content), inference.inference_pdf_part(path=path)):
+        assert part == pdf_part(content)
+
+
+@pytest.mark.parametrize(
+    "arguments,error_type",
+    [
+        ({}, ValueError),
+        ({"data": REPORT, "path": "report.pdf"}, ValueError),
+        # Text is never taken for a path or for encoded data.
+        ({"data": base64.b64encode(REPORT).decode("ascii")}, TypeError),
+        ({"data": REPORT.decode("latin-1")}, TypeError),
+        ({"data": "report.pdf"}, TypeError),
+        ({"data": Path("report.pdf")}, TypeError),
+        ({"data": [REPORT]}, TypeError),
+    ],
+)
+def test_a_refused_pdf_part_does_not_show_the_pdf(arguments, error_type):
+    with pytest.raises(error_type, match="PDF") as error:
+        inference.inference_pdf_part(**arguments)
+    assert not holds_pdf_data("".join(traceback.format_exception(error.value)) + repr(error.value))
+
+
+def test_a_pdf_file_that_cannot_be_read_is_the_file_systems_error(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        inference.inference_pdf_part(path=tmp_path / "missing.pdf")
+
+
+@pytest.mark.parametrize(
+    "order",
+    [
+        pytest.param((0, 1, 2, 3, 4), id="pdf-then-image"),
+        pytest.param((3, 2, 1, 0, 4), id="image-then-pdf"),
+        pytest.param((0, 3, 4, 1), id="pdf-last"),
+        pytest.param((1, 4), id="pdf-first"),
+        pytest.param((1,), id="pdf-alone"),
+    ],
+)
+def test_a_pdf_part_reaches_the_endpoint_in_the_order_given_with_a_schema(endpoint, order):
+    built = report_and_a_page()[1]["content"]
+    written = [
+        {"type": "text", "text": "The report:"},
+        pdf_part(),
+        {"type": "text", "text": "Its cover, photographed:"},
+        {
+            "type": "image",
+            "media_type": "image/png",
+            "data": base64.b64encode(PAGE_1).decode("ascii"),
+        },
+        {"type": "text", "text": "Give the reference and the total, each with its page."},
+    ]
+    messages = [
+        {"role": "system", "content": "Read the report."},
+        {"role": "user", "content": [built[index] for index in order]},
+    ]
+    read = {"reference": {"value": "A-1", "page": 1}, "total": {"value": 2, "page": 9}}
+    with endpoint(answer_json(200, result(output={"content": read}))) as calls:
+        answer = inference.InferenceClient().complete(
+            provider="anthropic",
+            model="configured-model",
+            messages=messages,
+            response_schema=PAGED_SCHEMA,
+            idempotency_key="report-1",
+        )
+    assert answer.output == {"content": read}
+    [(_, _, sent)] = calls
+    # What crossed HTTP, byte for byte: the parts in the caller's order, the schema, no
+    # conversation, and nothing added to a part.
+    assert sent.decode("utf-8") == json.dumps(
+        {
+            "provider": "anthropic",
+            "model": "configured-model",
+            "messages": [
+                {"role": "system", "content": "Read the report."},
+                {"role": "user", "content": [written[index] for index in order]},
+            ],
+            "response_schema": PAGED_SCHEMA,
+        }
+    )
+    assert "conversation_uid" not in json.loads(sent)
+    assert messages[1]["content"] == [report_and_a_page()[1]["content"][index] for index in order]
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        pytest.param({"detail": REASON}, id="detail"),
+        pytest.param({"messages": [REASON]}, id="request"),
+        pytest.param({"messages": [{"content": [{}, {"data": [REASON]}]}]}, id="part"),
+        pytest.param({"messages": [{"content": [REASON]}]}, id="message"),
+        pytest.param({"model": REASON}, id="model"),
+        pytest.param({"non_field_errors": [REASON]}, id="whole-request"),
+    ],
+)
+def test_the_endpoint_decides_about_a_pdf_and_its_refusal_is_raised_with_its_reason(
+    endpoint, refusal
+):
+    # Nothing here is checked by the client: not the number of PDFs, their size, their pages,
+    # whether the bytes are a PDF, or whether the model reads one.
+    content = [
+        {"type": "text", "text": "Compare the reports."},
+        inference.inference_pdf_part(REPORT),
+        inference.inference_pdf_part(b"%PDF-1.7\n" + bytes(3 * 1024 * 1024)),
+        inference.inference_pdf_part(b"not a PDF at all"),
+        *[inference.inference_pdf_part(REPORT) for _ in range(20)],
+        inference.inference_image_part(PAGE_1, media_type="image/png"),
+    ]
+    with endpoint(answer_json(400, refusal)) as calls:
+        with pytest.raises(BadRequestError) as error:
+            inference.InferenceClient().complete(
+                provider="openai",
+                model="a-model-that-reads-no-pdf",
+                messages=[{"role": "user", "content": content}],
+                response_schema=PAGED_SCHEMA,
+                idempotency_key="stable",
+            )
+    assert error.value.status_code == 400
+    assert REASON in str(error.value)
+    assert error.value.payload == refusal
+    assert not holds_file_data(str(error.value) + repr(error.value))
+    # Sent whole, once: the refused PDF is not sent again, in this form or in another.
+    [(_, _, sent)] = calls
+    assert json.loads(sent)["messages"][0]["content"] == content
+
+
+def test_a_body_that_cannot_be_sent_does_not_show_the_pdf(endpoint, events):
+    # Raw bytes in place of the helper's base64 text: nothing is sent.
+    messages = report_and_a_page()
+    messages[1]["content"].append(
+        {"type": "document", "media_type": "application/pdf", "data": REPORT}
+    )
+    with endpoint(answer_json(200, result())) as calls:
+        with pytest.raises(TypeError) as error:
+            inference.InferenceClient().complete(
+                provider="openai",
+                model="configured-model",
+                messages=messages,
+                idempotency_key="one",
+            )
+    assert calls == []
+    assert not holds_file_data("".join(traceback.format_exception(error.value)))
+    assert not holds_file_data(repr(events.lines))
+
+
+def test_the_same_pdf_and_key_replay_the_same_request(transport, tmp_path):
+    session, _, factory = transport
+    path = tmp_path / "report.pdf"
+    path.write_bytes(REPORT)
+    client = inference.InferenceClient()
+    for source in ({"data": REPORT}, {"path": path}):
+        # Built again from the same file, from its bytes and from its path: the helper adds
+        # nothing of its own.
+        client.complete(
+            provider="openai",
+            model="configured-model",
+            messages=[
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "The report:"},
+                        inference.inference_pdf_part(**source),
+                    ],
+                }
+            ],
+            response_schema=PAGED_SCHEMA,
+            idempotency_key="report-1",
+        )
+    first, second = session.request.call_args_list
+    assert first.kwargs["headers"].pop("traceparent") != second.kwargs["headers"].pop("traceparent")
+    assert second == first
+    assert first.kwargs["headers"]["Idempotency-Key"] == "report-1"
+    assert [call.kwargs["retries"] for call in factory.call_args_list] == [0, 0]
+
+
+def test_an_unanswered_request_with_a_pdf_is_sent_once_and_keeps_its_key(endpoint):
+    with endpoint(never_answer()) as calls:
+        with pytest.raises(inference.InferenceTransportError) as error:
+            inference.InferenceClient().complete(
+                provider="openai",
+                model="configured-model",
+                messages=report_and_a_page(),
+                idempotency_key="report-1",
+                timeout=0.3,
+            )
+        assert len(calls) == 1
+    assert error.value.idempotency_key == "report-1"
+    assert not holds_file_data("".join(traceback.format_exception(error.value)))
