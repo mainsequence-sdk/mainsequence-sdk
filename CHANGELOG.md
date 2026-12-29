@@ -63,6 +63,25 @@ client's Environment:
 
 It needs a platform that accepts the selector; an earlier platform answers `400`.
 
+**Recorded inference with images.** `InferenceClient.complete()` accepts, on a `user` message,
+`content` as an ordered list of parts in place of a string, so one request can hold a question and
+several page images, with or without `response_schema`:
+
+- A part is `{"type": "text", "text": "..."}` or
+  `{"type": "image", "media_type": "image/png", "data": "<base64>"}`. The parts are sent in the
+  order given.
+- New `inference_image_part()` in `mainsequence.client` builds an image part in standard base64,
+  from bytes with `inference_image_part(data, media_type="image/png")` or from a file with
+  `inference_image_part(path="page-1.png")`. For a file, `media_type` may be left out: it is told
+  from the file name, and `ValueError` is raised when the name does not tell it.
+- The client checks no media type, image count or image size. The platform decides them, and a
+  request it refuses raises `BadRequestError` with the platform's reason.
+- Image data is not written to the SDK's logs or to the messages of the exceptions it raises.
+- A call whose messages hold only strings sends the same request as before. Idempotency is
+  unchanged: the same body and key replay the recorded result, and the client does not retry.
+
+It needs a platform that accepts image parts. The guide describes it under "Text and image parts".
+
 ## [9.0.55] - 2026-12-28
 
 **Local CodeRepository checkouts are created in `<base>/<organization>/code-repositories/`.**
