@@ -1,6 +1,6 @@
 ---
 name: mainsequence-inference
-description: Use the Main Sequence Python SDK for direct recorded model completions and structured extraction, with thinking levels, provider-native options, conversation history and safe replay. Use for model calls that do not need an Agent or A2A session.
+description: Use the Main Sequence Python SDK for direct recorded model completions and structured extraction from text or images, with thinking levels, provider-native options, conversation history and safe replay. Use for model calls that do not need an Agent or A2A session.
 ---
 
 # Main Sequence Recorded Inference
@@ -24,8 +24,9 @@ Select an exact available provider/model with configured credentials; examples
 below illustrate request shapes, not a guarantee that an account can use a model.
 Recorded inference runs the OpenAI, Anthropic, Meta and OpenRouter catalog
 providers and Organization custom providers with an OpenAI-compatible API (such
-as Ollama); any other catalog provider is rejected with HTTP 400 before a
-provider call.
+as Ollama). A server supporting direct Codex inference also accepts the OpenAI
+Codex OAuth provider with an exact approved credential UID. Unsupported providers
+return HTTP 400 before the provider call.
 There is no inference CLI command; use the Python client.
 
 For local CodeRepository code using human credentials, resolve the Environment
@@ -60,6 +61,12 @@ using a different credential. Recorded requests retain the exact credential UID 
 replay. Custom endpoints use their existing provider identifier and do not accept
 `custom_id`.
 
+When the caller has approved one specific stored credential, pass its
+`model_provider_credential_uid` to `client.complete()` on a server that
+supports the selector. Use the UID from the provider catalog for the current
+Environment. A completed response must identify that exact credential. Keep
+the UID and idempotency key together across retries.
+
 A credential's `user` policy authorizes its holders, including workload users,
 to use it and receive it in local Tau; a custom model provider's `user` policy lets
 them send requests through it and receive its stored authentication in local Tau.
@@ -70,7 +77,9 @@ provider management remains with the existing provider clients.
 
 ## Construct a completion envelope
 
-Every call supplies complete ordered text messages: `system`, `user`, `assistant`.
+Every call supplies complete ordered messages: `system`, `user`, `assistant`.
+A message's `content` is text; a `user` message may instead hold ordered text
+and image parts (see "Send images with the question").
 Earlier requests are never automatically prepended. An omitted `conversation_uid`
 creates a conversation; an existing UID groups another independent request with
 its own full context. Each new logical call needs its own idempotency key.
@@ -101,14 +110,78 @@ def extract_weight(client, document, *, idempotency_key, conversation_uid=None):
 `response_schema`, `thinking_level`, `provider_options`, `provider_storage`,
 `metadata` and `conversation_uid` are optional. Metadata is recorded content,
 not authorization or a credential selector. Keep sensitive payloads out of logs.
-The current contract accepts bounded text/JSON; it does not execute tools, stream,
-fetch document URLs, or accept file/image attachments. Extract document text first.
+The current contract accepts bounded text/JSON and, on a platform that accepts
+image parts, images on a `user` message. It does not execute tools, stream, fetch
+document URLs or take other files: extract a document's text first, or send its
+pages as images when it has no text layer.
 
 Only consume `result.output["content"]` when `result.status == "completed"`,
 `result.content_available` is true, and `result.output` is present.
 A validated common `response_schema` returns parsed JSON there; ordinary text
 completions return a string. A replay can return a pending result without output.
 Preserve `conversation_uid` and `request_uid` from `InferenceResult` for inspection.
+
+## Send images with the question
+
+On a `user` message, `content` may be an ordered list of parts in place of a
+string: `{"type": "text", "text": "..."}` and
+`{"type": "image", "media_type": "image/png", "data": "<base64>"}`. Build image
+parts with `mainsequence.client.inference_image_part`; do not write the base64
+yourself. Parts are sent in the order given, so put pages in reading order.
+
+```python
+from mainsequence.client import inference_image_part
+
+
+def read_invoice(client, page_paths, *, idempotency_key):
+    return client.complete(
+        provider="openai",
+        model="gpt-5.4",  # Replace with an available catalog model that reads images.
+        messages=[
+            {"role": "system", "content": "Read the scanned invoice. Answer only from its pages."},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "The pages of one invoice, in order."},
+                    *[inference_image_part(path=path) for path in page_paths],
+                ],
+            },
+        ],
+        response_schema={
+            "type": "object",
+            "properties": {"reference": {"type": "string"}, "total": {"type": "number"}},
+            "required": ["reference", "total"],
+            "additionalProperties": False,
+        },
+        idempotency_key=idempotency_key,
+    )
+```
+
+- From bytes: `inference_image_part(data, media_type="image/png")`; the media
+  type is required. From a file: `inference_image_part(path=...)`; the media type
+  is told from the file name, and `ValueError` asks for `media_type` when the
+  name does not tell it. The bytes are sent unchanged.
+- The platform decides the accepted media types, the number of images and their
+  sizes, and the selected model must accept image input. The platform's API
+  description of the completions request states them; the client checks none of
+  them, and application code should not hard-code a copy of those rules in front
+  of the call. A request the platform refuses raises `BadRequestError` (HTTP 400)
+  with the platform's reason; `error.payload` names the refused field. Report
+  that reason and correct the request; do not send it again unchanged.
+- Main Sequence does not keep image data. In `result.input`, and in every later
+  read of the request or its history, an image part is
+  `{"type": "image", "media_type": ..., "bytes": <size>, "sha256": <digest>}`:
+  the size and SHA-256 of the bytes you sent. Compare the digest to tell which
+  file a request held, and keep the files yourself.
+- The images are part of the envelope. A replay needs the same image bytes in
+  the same order and the same key, so keep the files you sent; an image rendered
+  or compressed again, or a changed order, is a changed envelope (409).
+- The client writes no image data to its logs or exception messages. Keep it out
+  of your own logs as well: log the file name or a digest, not the part.
+- If the installed SDK lacks `inference_image_part`, or the platform refuses
+  image parts, report it. An earlier platform answers `400` with the reason
+  "Not a valid string." on the message's `content`. Do not fall back to a
+  direct provider call.
 
 ## Thinking and native provider options
 
@@ -214,7 +287,8 @@ even if a response arrives after deletion. Do not schedule automatic deletion.
 ## Verify an integration
 
 Mock the provider-facing boundary or SDK transport for local tests. Check the
-chosen thinking/native envelope, parsed structured result, stable retry identity,
+chosen thinking/native envelope, the order of text and image parts, parsed
+structured result, stable retry identity,
 pending/error handling and history retrieval. Make a live provider call only
 when the task authorizes it and the existing account is ready; a successful call
 does not verify the provider's retention practices. Report mocked versus live

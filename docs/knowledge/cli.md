@@ -211,6 +211,34 @@ The dependency file follows three rules:
   once, when the dependency image is built, and stay as resolved until the
   file changes. The file that `sync` writes pins every version.
 
+### Base images
+
+The dependency image is built on the branch's base image. Main Sequence
+publishes base images, and `mainsequence base-images update` copies their
+newest versions into your Organization's cloud account. Nothing is rebuilt or
+redeployed by the copy: a branch builds on the new version from its next build
+once it is named with `--branch`.
+
+Your Organization can also build its Python repositories on an image of its
+own, registered with `mainsequence base-images register`. The image needs Linux
+for amd64 processors, a shell, and Python 3.13 or newer with pip. Registering
+runs nothing; the first build made on the image checks it. A registered image
+is one digest, so a new build of your image is registered as a new image, and
+you move the branches to it yourself.
+
+An image is registered for one type of repositories, named with
+`--code-repository-type`. Only `python` can be registered, and it is the value
+used when the option is not passed. A branch can select the image only when its
+repository is of that type: a `python` image is for `python` and `python_vite`
+repositories.
+
+A repository built on your own image runs whatever that image holds. It needs a
+`requirements.txt` or `pyproject.toml` at its root: it cannot run on its base
+image alone.
+
+`mainsequence base-images list` shows both kinds of image and their state. See
+[Base images](../cli/index.md#base-images) in the CLI reference.
+
 ---
 
 ## Notes on packaging

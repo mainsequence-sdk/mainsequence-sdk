@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import base64
+import mimetypes
+import os
 from copy import deepcopy
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -12,6 +16,45 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from ..instrumentation.utils import DependencyCall
 from . import utils
 from .exceptions import raise_for_response
+
+
+def inference_image_part(
+    data: bytes | bytearray | memoryview | None = None,
+    *,
+    path: str | os.PathLike[str] | None = None,
+    media_type: str | None = None,
+) -> dict[str, str]:
+    """One image part for a ``user`` message of :meth:`InferenceClient.complete`.
+
+    Give the image as ``data``, its bytes, with its ``media_type``, or as
+    ``path``, a file to read. For a file, ``media_type`` may be left out: it is
+    then told from the file name with :mod:`mimetypes`, and ``ValueError`` is
+    raised when the name does not tell it. The bytes are sent as they are, in
+    standard base64. Which media types and sizes are accepted is decided by the
+    platform, not here. No error raised here holds the image's bytes.
+    """
+    if (data is None) == (path is None):
+        raise ValueError("Give the image as data (its bytes) or as path (a file): one of the two.")
+    if path is not None:
+        if media_type is None:
+            media_type, encoding = mimetypes.guess_file_type(path)
+            if media_type is None or encoding is not None:
+                raise ValueError(
+                    f"The media type of {os.fspath(path)!r} cannot be told from its name; "
+                    "pass media_type."
+                )
+        data = Path(path).read_bytes()
+    elif not isinstance(data, (bytes, bytearray, memoryview)):
+        raise TypeError(
+            f"data must be the image's bytes, not {type(data).__name__}; pass a file as path=."
+        )
+    elif media_type is None:
+        raise ValueError("media_type is required when the image is given as bytes.")
+    return {
+        "type": "image",
+        "media_type": media_type,
+        "data": base64.b64encode(data).decode("ascii"),
+    }
 
 
 class InferenceResult(BaseModel):
@@ -58,6 +101,12 @@ class InferenceClient:
     Runtime credentials derive their Environment on the server. Human callers
     provide ``organization_environment_uid`` explicitly. Provider secrets never
     pass through this client. Optional provider options retain native JSON values.
+
+    A message's ``content`` is a string, or on a ``user`` message an ordered list
+    of parts: ``{"type": "text", "text": ...}`` and the image parts that
+    :func:`inference_image_part` builds. The parts are sent in the order given.
+    The platform decides which media types, how many images and which sizes it
+    accepts; this client checks none of them.
     """
 
     def __init__(self, *, organization_environment_uid: str | UUID | None = None):
@@ -130,10 +179,11 @@ class InferenceClient:
         *,
         provider: str,
         model: str,
-        messages: list[dict[str, str]],
+        messages: list[dict[str, Any]],
         idempotency_key: str,
         conversation_uid: str | UUID | None = None,
         custom_id: str | None = None,
+        model_provider_credential_uid: str | UUID | None = None,
         thinking_level: str | None = None,
         provider_options: dict[str, Any] | None = None,
         provider_storage: dict[str, Any] | None = None,
@@ -153,6 +203,8 @@ class InferenceClient:
         body = {"provider": provider, "model": model, "messages": deepcopy(messages)}
         if custom_id is not None:
             body["custom_id"] = custom_id
+        if model_provider_credential_uid is not None:
+            body["model_provider_credential_uid"] = str(UUID(str(model_provider_credential_uid)))
         if conversation_uid is not None:
             body["conversation_uid"] = str(UUID(str(conversation_uid)))
         for name, value in (
@@ -170,6 +222,10 @@ class InferenceClient:
         if (
             custom_id is not None
             and result.custom_id != body["custom_id"]
+        ) or (
+            model_provider_credential_uid is not None
+            and result.status == "completed"
+            and result.model_provider_credential_uid != body["model_provider_credential_uid"]
         ):
             raise InferenceTransportError(idempotency_key)
         return result

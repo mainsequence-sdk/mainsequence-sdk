@@ -51,6 +51,12 @@ for the chosen provider in the client's Environment. Omit the argument or pass
 unchanged. `result.custom_id` identifies the selected name; custom endpoints
 continue to use their existing identifier without this argument.
 
+For a specific approved credential, pass its UID as
+`model_provider_credential_uid` to `complete()`. Use the UID from the provider
+catalog in the selected Environment. On a server supporting this selector,
+the request binds to that authorized credential, and a completed result must
+return the same UID. Keep that UID in the request on every replay.
+
 `Agent.get_or_create_session(..., custom_id="openai-work")` supports the same
 optional choice when creating a handle. Reused sessions retain their bound
 credential. The client rejects a response that ignores an explicit name.
@@ -72,6 +78,115 @@ Keep the same selection, request body and idempotency key when retrying an
 uncertain outcome. Replay returns the recorded result and never selects another
 credential or calls the provider again.
 
+## Text and image parts
+
+A message's `content` is a string, or, on a `user` message, an ordered list of
+parts. A part is one of:
+
+```python
+{"type": "text", "text": "..."}
+{"type": "image", "media_type": "image/png", "data": "<base64>"}
+```
+
+The parts are sent in the order you give them, so a model reads page 1 before
+page 2. `system` and `assistant` messages keep a string.
+
+`inference_image_part()` builds an image part, with the image in standard
+base64:
+
+```python
+from mainsequence.client import inference_image_part
+
+inference_image_part(png_bytes, media_type="image/png")  # from bytes
+inference_image_part(path="invoice-page-1.png")  # from a file
+inference_image_part(path="scan-0001", media_type="image/png")  # a name that does not tell it
+```
+
+- From bytes, `media_type` is required.
+- From a file, `media_type` may be left out. It is then told from the file name
+  with Python's `mimetypes`, and `ValueError` is raised when the name does not
+  tell it.
+- The bytes are sent as they are. The helper does not open, convert or resize
+  the image, and the first argument is never read as a path or as base64 text.
+
+This example reads two values from a scanned invoice that has no text layer: the
+reference is on page 1 and the total on page 2.
+
+```python
+from uuid import uuid4
+
+from mainsequence.client import InferenceClient, inference_image_part
+
+client = InferenceClient(organization_environment_uid="<authorized-environment-uuid>")
+key = str(uuid4())  # Persist this with the document before sending.
+result = client.complete(
+    provider="openai",
+    model="gpt-5.4",  # Select a model in your catalog that reads images.
+    messages=[
+        {"role": "system", "content": "Read the scanned invoice. Answer only from its pages."},
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "Page 1 of 2:"},
+                inference_image_part(path="invoice-page-1.png"),
+                {"type": "text", "text": "Page 2 of 2:"},
+                inference_image_part(path="invoice-page-2.png"),
+            ],
+        },
+    ],
+    response_schema={
+        "type": "object",
+        "properties": {"reference": {"type": "string"}, "total": {"type": "number"}},
+        "required": ["reference", "total"],
+        "additionalProperties": False,
+    },
+    idempotency_key=key,
+)
+invoice = result.output["content"]  # {"reference": "...", "total": ...}
+```
+
+The platform decides which media types it accepts, how many images a request may
+hold and how large they may be, and the selected model must accept image input.
+The accepted media types and the limits are in the platform's API description of
+the completions request, on the `content` of a message. This guide does not
+repeat them.
+
+The client keeps no copy of these rules and checks none of them: it sends the
+request as you built it, and a request the platform refuses raises
+`BadRequestError` (HTTP 400). The error's message holds the platform's reason,
+and `error.payload` holds the platform's answer, which names the field it
+refuses. Correct the request before sending it again.
+
+### What a result holds for an image
+
+Main Sequence does not keep image data. Wherever a request is read back, in
+`result.input`, in a replay, in `client.request()` and in `client.history()`,
+each image part is its description in place of its data:
+
+```python
+{"type": "image", "media_type": "image/png", "bytes": 48213, "sha256": "<hex digest>"}
+```
+
+`bytes` is the size of the image as you gave it to `inference_image_part()`,
+before base64, and `sha256` is the SHA-256 of those bytes, so
+`hashlib.sha256(Path("invoice-page-1.png").read_bytes()).hexdigest()` tells
+which file a recorded request held. Text parts are read back as sent. Keep the
+files yourself when you need the images again.
+
+### Replay and logs
+
+The images are part of the request body. To replay a request, send the same
+bytes in the same order with the same idempotency key. An image that was
+rendered or compressed again, or two images in another order, is a different
+body, and the same key with a different body raises `ConflictError` (HTTP 409).
+
+The SDK writes no image data to its logs or to the messages of the exceptions it
+raises.
+
+Image parts need a platform that accepts them; an earlier platform answers `400`
+with the reason "Not a valid string." on the message's `content`, raised as
+`BadRequestError`.
+
 ## Provider controls
 
 Recorded inference supports these provider families, all with the same envelope:
@@ -79,6 +194,7 @@ Recorded inference supports these provider families, all with the same envelope:
 | Family | Execution and native options |
 | --- | --- |
 | OpenAI | Responses/Chat Completions as selected by the catalog; `reasoning.effort` or `reasoning_effort`, `store`, `text` and other native body options |
+| OpenAI Codex | Codex Responses with the approved OAuth credential UID when the server supports direct Codex inference. The provider request uses `store: false`, and the common thinking level maps to `reasoning.effort`. |
 | Anthropic | Messages; native `thinking`, `output_config`, `max_tokens`; common thinking levels require a supported model mapping |
 | Meta | Chat Completions on Meta's Model API; common thinking levels `minimal` to `xhigh` compile to `reasoning_effort` (Meta has no `off`); native options are Chat Completions body fields |
 | Ollama | An Organization custom provider using its OpenAI-compatible API and native fields supported by that API |
@@ -148,7 +264,7 @@ during an active call is not recreated by the eventual provider response.
 ## Agent scaffold skill
 
 The SDK bundles `agent_scaffold/skills/mainsequence-inference/SKILL.md`.
-It explains client/Environment setup, full-context messages, thinking levels,
+It explains client/Environment setup, full-context messages, image parts, thinking levels,
 native options for OpenAI/Anthropic/Meta/Ollama/OpenRouter, provider storage versus
 Main Sequence history, structured results, idempotent replay, inspection and
 explicit deletion. The scaffold's managed instructions route direct model work

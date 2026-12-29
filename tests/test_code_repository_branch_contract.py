@@ -143,6 +143,65 @@ def test_code_repository_branch_owns_branch_configuration():
         models_foundry.CodeRepositoryBranch(**payload)
 
 
+def test_code_repository_branch_reads_the_organization_base_image_it_builds_on():
+    on_a_platform_image = models_foundry.CodeRepositoryBranch(**code_repository_branch_payload())
+    explicit_none = models_foundry.CodeRepositoryBranch(
+        **code_repository_branch_payload(), organization_base_image=None
+    )
+    on_its_own_image = models_foundry.CodeRepositoryBranch(
+        **code_repository_branch_payload(),
+        organization_base_image={
+            "uid": "c2a4f6e8-1b3d-4f5a-8c7e-9d0b1a2c3e4f",
+            "title": "Research Python 3.13",
+            "image": "registry.example.test/research/python:3.13",
+            "code_repository_type": "python",
+            "check_status": "ready",
+        },
+    )
+
+    assert on_a_platform_image.organization_base_image is None
+    assert explicit_none.organization_base_image is None
+    selected = on_its_own_image.organization_base_image
+    assert isinstance(selected, models_foundry.OrganizationBaseImage)
+    assert selected.uid == "c2a4f6e8-1b3d-4f5a-8c7e-9d0b1a2c3e4f"
+    assert selected.title == "Research Python 3.13"
+    assert selected.code_repository_type == "python"
+    assert selected.check_status == "ready"
+    # The branch still names the platform image it was created with.
+    assert on_its_own_image.default_base_image.uid == "61111111-1111-4111-8111-111111111111"
+
+
+def test_code_repository_branch_selects_an_organization_base_image_by_uid(monkeypatch):
+    sent = []
+    selected = {
+        "uid": "c2a4f6e8-1b3d-4f5a-8c7e-9d0b1a2c3e4f",
+        "title": "Research Python 3.13",
+    }
+
+    def fake_make_request(*, s, loaders, r_type, url, payload, time_out=None):
+        sent.append((r_type, url, payload))
+        return FakeResponse({**code_repository_branch_payload(), "organization_base_image": selected})
+
+    monkeypatch.setattr(base_mod, "make_request", fake_make_request)
+    monkeypatch.setattr(
+        models_foundry.CodeRepositoryBranch, "build_session", classmethod(lambda cls: object())
+    )
+
+    models_foundry.CodeRepositoryBranch.patch_by_uid(
+        CODE_REPOSITORY_BRANCH_UID,
+        organization_base_image_uid=selected["uid"],
+    )
+
+    assert sent == [
+        (
+            "PATCH",
+            f"{base_mod.BaseObjectOrm.ROOT_URL.rstrip('/')}/code-repository-branches/"
+            f"{CODE_REPOSITORY_BRANCH_UID}/",
+            {"json": {"organization_base_image_uid": selected["uid"]}},
+        )
+    ]
+
+
 @pytest.mark.parametrize("provisioning_status", ["CREATING", "READY", "FAILED"])
 def test_code_repository_branch_accepts_canonical_provisioning_states(
     provisioning_status,

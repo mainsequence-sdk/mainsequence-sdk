@@ -4,6 +4,89 @@ All notable changes to this project should be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows versioned releases.
 
+## [9.0.56] - 2026-12-28
+
+**Base images.** New `mainsequence base-images` commands for the images code repositories build
+on: the ones Main Sequence publishes, and images of the Organization's own.
+
+- `base-images list` prints two groups: "Main Sequence", the base images the platform publishes
+  with their newest version, the version the Organization's cloud account holds and whether an
+  update can be copied; and "Your Organization", the images the Organization registered, each
+  with the type of repositories it is for, and "Not built on yet", "Ready" or "Failed" with the
+  reason.
+- `base-images update` copies the newest published versions into the Organization's cloud
+  account. Nothing is rebuilt or redeployed; a branch named with `--branch` builds on the new
+  version from its next build. With several cloud accounts it asks for `--cloud <UID>`. It needs
+  the `cloud-tenancies.operate` action.
+- `base-images register IMAGE --title TITLE` registers an image of the Organization's own for
+  its Python repositories: Linux for amd64 processors, a shell, and Python 3.13 or newer with
+  pip. Registering runs nothing; the first build made on the image checks it. It needs the
+  `cloud-tenancies.manage_base_images` action, which Organization administrators hold.
+- A registered image says which repositories it is for. `base-images register` sends
+  `--code-repository-type`, `python` when it is not passed. Only `python` can be registered: the
+  platform refuses any other type, and the command prints its reason. `base-images list` shows
+  the type in a "Type" column of "Your Organization", the panels of `register` and `remove` show
+  it, and `--json` carries `code_repository_type`. A branch can select a registered image only
+  when its repository is of the image's type: a `python` image is for `python` and `python_vite`
+  repositories.
+- `base-images remove UID` takes a registered image off the platform only: it stays in the
+  registry and what was built on it keeps running.
+- When the platform refuses a registration or a removal, the command prints its reason as
+  written. Every command accepts `--json` and `--timeout`.
+
+In `mainsequence.client`:
+
+- New `OrganizationBaseImage`, with `filter()`, `get_by_uid()`, `create()` and `delete()` on
+  `/api/v1/organization-base-images/`, and new `CloudTenancy`, whose `update_images()` posts to
+  `/api/v1/cloud-tenancies/{uid}/update-images/` and returns a `CloudTenancyImageUpdate`.
+- `OrganizationBaseImage` reads `code_repository_type`, which is optional, and
+  `OrganizationBaseImage.create()` takes `code_repository_type`, `python` by default, and sends
+  it: the platform requires it when an image is registered.
+- `CodeRepositoryBaseImage` reads `version`, `tenancy_version`, `update_available`,
+  `update_status` and `update_error`. All five are optional.
+- `CodeRepositoryBranch` reads `organization_base_image`, the Organization's own image the
+  branch builds on, `None` on a base image the platform publishes. A branch selects one by
+  sending `organization_base_image_uid`, for example with `CodeRepositoryBranch.patch_by_uid()`.
+
+The commands need a platform that serves these routes; an earlier platform answers `404`. The
+CLI reference describes them under "Base images".
+
+**Recorded inference with one exact credential.** `InferenceClient.complete()` accepts the
+optional `model_provider_credential_uid`, the UID of one stored model-provider credential in the
+client's Environment:
+
+- The request is bound to that credential. A completed result that names another credential, or
+  none, raises `InferenceTransportError` with the same idempotency key.
+- The OpenAI Codex provider runs through recorded inference with the UID of its sign-in
+  credential.
+- A call without the argument sends the same request as before.
+
+It needs a platform that accepts the selector; an earlier platform answers `400`.
+
+**Recorded inference with images.** `InferenceClient.complete()` accepts, on a `user` message,
+`content` as an ordered list of parts in place of a string, so one request can hold a question and
+several page images, with or without `response_schema`:
+
+- A part is `{"type": "text", "text": "..."}` or
+  `{"type": "image", "media_type": "image/png", "data": "<base64>"}`. The parts are sent in the
+  order given.
+- New `inference_image_part()` in `mainsequence.client` builds an image part in standard base64,
+  from bytes with `inference_image_part(data, media_type="image/png")` or from a file with
+  `inference_image_part(path="page-1.png")`. For a file, `media_type` may be left out: it is told
+  from the file name, and `ValueError` is raised when the name does not tell it.
+- The client checks no media type, image count or image size. The platform decides them, and a
+  request it refuses raises `BadRequestError` with the platform's reason. The accepted media types
+  and the limits are in the platform's API description of the completions request.
+- A result's `input`, and every later read of the request, holds each image as its description,
+  `{"type": "image", "media_type": ..., "bytes": ..., "sha256": ...}`, never its data.
+- Image data is not written to the SDK's logs or to the messages of the exceptions it raises.
+- A call whose messages hold only strings sends the same request as before. Idempotency is
+  unchanged: the same body and key replay the recorded result, and the client does not retry.
+
+It needs a platform that accepts image parts; an earlier platform answers `400` with the reason
+"Not a valid string." on the message's `content`. The guide describes it under "Text and image
+parts".
+
 ## [9.0.55] - 2026-12-28
 
 **Local CodeRepository checkouts are created in `<base>/<organization>/code-repositories/`.**
