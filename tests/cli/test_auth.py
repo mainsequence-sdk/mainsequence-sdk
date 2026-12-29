@@ -9,6 +9,7 @@ from uuid import UUID
 
 import pytest
 
+from tests._support import MemoryKeyring
 from tests.cli.support import (
     _UNSUPPORTED_REPOSITORY_NUMERIC_ID_ENV,
     _UNSUPPORTED_REPOSITORY_UID_ENV,
@@ -528,7 +529,16 @@ def test_login_runtime_credential_exchanges_token(cli_mod, runner, monkeypatch):
     }
 
 
+def _saved_sessions(cli_mod, store: MemoryKeyring) -> dict[str, dict]:
+    """The session records a credential store holds, by the entry each is saved under."""
+    assert {service for service, _account in store.values} <= {cli_mod.cfg.KEYCHAIN_SERVICE}
+    return {account: json.loads(record) for (_service, account), record in store.values.items()}
+
+
 def test_login_runtime_credential_export(monkeypatch, cli_mod, runner):
+    store = MemoryKeyring()
+    monkeypatch.setattr(cli_mod.cfg, "_secure_keyring_backend", lambda: store)
+    monkeypatch.setenv("MAINSEQUENCE_ENDPOINT", "https://backend.example")
     monkeypatch.setenv("MAINSEQUENCE_AUTH_MODE", "runtime_credential")
     monkeypatch.setattr(
         cli_mod,
@@ -548,12 +558,23 @@ def test_login_runtime_credential_export(monkeypatch, cli_mod, runner):
     assert 'export MAINSEQUENCE_AUTH_MODE="runtime_credential"' in result.output
     assert 'export MAINSEQUENCE_ACCESS_TOKEN="runtime-access"' in result.output
     assert "MAINSEQUENCE_REFRESH_TOKEN" not in result.output
+    assert _saved_sessions(cli_mod, store) == {
+        cli_mod.cfg._keychain_account_for_backend("https://backend.example"): {
+            "v": 1,
+            "backend": "https://backend.example",
+            "username": "",
+            "access": "runtime-access",
+            "refresh": "",
+        }
+    }
 
 
 def test_login_runtime_credential_uses_backend_override(cli_mod, runner, monkeypatch):
     seen = {}
     session_override = {}
+    store = MemoryKeyring()
 
+    monkeypatch.setattr(cli_mod.cfg, "_secure_keyring_backend", lambda: store)
     monkeypatch.setenv("MAINSEQUENCE_AUTH_MODE", "runtime_credential")
     monkeypatch.setattr(
         cli_mod,
@@ -594,6 +615,16 @@ def test_login_runtime_credential_uses_backend_override(cli_mod, runner, monkeyp
         "mainsequence_path": "mainsequence-dev",
     }
     assert "MAINSEQUENCE_ENDPOINT" not in os.environ
+    # Saved for the backend the login named, and not for the configured one.
+    assert _saved_sessions(cli_mod, store) == {
+        cli_mod.cfg._keychain_account_for_backend("http://127.0.0.1:8000"): {
+            "v": 1,
+            "backend": "http://127.0.0.1:8000",
+            "username": "",
+            "access": "runtime-access",
+            "refresh": "",
+        }
+    }
 
 
 def test_login_runtime_credential_rejects_manual_jwt(cli_mod, runner, monkeypatch):

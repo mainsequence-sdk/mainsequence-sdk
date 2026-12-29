@@ -89,7 +89,8 @@ parts. A part is one of:
 ```
 
 The parts are sent in the order you give them, so a model reads page 1 before
-page 2. `system` and `assistant` messages keep a string.
+page 2. `system` and `assistant` messages keep a string. A third part holds a
+PDF as it is: see [PDF parts](#pdf-parts).
 
 `inference_image_part()` builds an image part, with the image in standard
 base64:
@@ -187,6 +188,159 @@ Image parts need a platform that accepts them; an earlier platform answers `400`
 with the reason "Not a valid string." on the message's `content`, raised as
 `BadRequestError`.
 
+## PDF parts
+
+On a `user` message, the list of parts may also hold a PDF as it is, for a model
+that reads PDFs:
+
+```python
+{"type": "document", "media_type": "application/pdf", "data": "<base64>"}
+```
+
+The PDF part takes its place in the order you give, among text and image parts.
+
+`inference_pdf_part()` builds it, with the file in standard base64:
+
+```python
+from mainsequence.client import inference_pdf_part
+
+inference_pdf_part(pdf_bytes)  # from bytes
+inference_pdf_part(path="report.pdf")  # from a file
+```
+
+- The media type is always `application/pdf`, whatever the file is named.
+- The bytes are sent as they are. The helper does not open the PDF: it counts
+  no pages, measures nothing and does not check that the bytes are a PDF. The
+  first argument is never read as a path or as base64 text.
+
+This example reads two values from a nine-page report in which some pages are
+scans with no text layer: the reference is on page 1 and the total on page 9.
+The `response_schema` asks for each value together with the page it was read
+from, so a reader can check the answer against the file.
+
+```python
+from uuid import uuid4
+
+from mainsequence.client import InferenceClient, inference_pdf_part
+
+
+def with_page(value_type):
+    return {
+        "type": "object",
+        "properties": {"value": {"type": value_type}, "page": {"type": "integer"}},
+        "required": ["value", "page"],
+        "additionalProperties": False,
+    }
+
+
+client = InferenceClient(organization_environment_uid="<authorized-environment-uuid>")
+key = str(uuid4())  # Persist this with the document before sending.
+result = client.complete(
+    provider="<provider>",
+    model="<model>",  # An available model that reads PDFs: the choice is yours.
+    messages=[
+        {
+            "role": "system",
+            "content": "Read the report. Answer only from its pages. "
+            "Count pages from 1, in the order of the file.",
+        },
+        {
+            "role": "user",
+            "content": [
+                inference_pdf_part(path="report.pdf"),
+                {"type": "text", "text": "Give the report's reference and its total."},
+            ],
+        },
+    ],
+    response_schema={
+        "type": "object",
+        "properties": {"reference": with_page("string"), "total": with_page("number")},
+        "required": ["reference", "total"],
+        "additionalProperties": False,
+    },
+    idempotency_key=key,
+)
+report = result.output["content"]
+# {"reference": {"value": "...", "page": 1}, "total": {"value": ..., "page": 9}}
+```
+
+PDF parts need a platform that accepts them. A platform that does not refuses
+the request, and the client raises `BadRequestError` (HTTP 400) with the
+platform's reason.
+
+### What the platform decides
+
+The platform decides which PDFs it accepts. The client keeps no copy of these
+rules and checks none of them: it has no limit on pages, size or the number of
+PDFs. It sends the request as you built it, once, and a request the platform
+refuses raises `BadRequestError` (HTTP 400). The error's message holds the
+platform's reason, and `error.payload` holds the platform's answer, which names
+the field it refuses. Correct the request before sending it again.
+
+The limits on pages, on size and on the number of PDFs in a request are in the
+platform's API description of the completions request, on the `content` of a
+message. This guide does not repeat them.
+
+### The model is your choice
+
+You choose a model that reads PDFs. Nothing checks that choice before the model
+is called: the client holds no list of models, and the platform does not check
+that the model you name reads PDFs.
+
+When the model's provider refuses the document, the request is recorded as
+failed and `complete()` raises `InferenceExecutionError` with `status_code`
+502, as for any other failure at the provider. `error.result` is the recorded
+result: its `status` is `failed`, its `error_code` names the provider's answer,
+for example `provider_http_400`, and its `provider_error` holds the provider's
+HTTP status and the code, type and parameter the provider gave, not the text of
+its message. Sending the same request with the same key returns that recorded
+failure and does not call the provider again.
+
+A provider may also accept the request, and the model then answers without
+having read the document: a completed result does not show that the PDF was
+read. Asking for the page of each value, as in the example above, gives you
+something to check against the file.
+
+For a model that does not read PDFs, rendered pages remain the way: render the
+pages to images yourself and send them as image parts, as in
+[Text and image parts](#text-and-image-parts). You make that choice before
+sending, when you select the model, or after a failure, as a new request with
+its own idempotency key. The client never turns a PDF into images, and it never
+sends a refused PDF again in another form.
+
+OpenRouter accepts a PDF for any model: for a model without file reading of its
+own it parses the PDF itself, by default with an OCR engine that it bills per
+page to the OpenRouter account. To choose the engine, pass for example
+`provider_options={"plugins": [{"id": "file-parser", "pdf": {"engine": "native"}}]}`;
+[OpenRouter's documentation](https://openrouter.ai/docs/features/multimodal/pdfs)
+lists the engines and their prices.
+
+### What a result holds for a PDF
+
+Main Sequence does not keep the PDF's data. Wherever a request is read back, in
+`result.input`, in a replay, in `client.request()` and in `client.history()`,
+the PDF part is its description in place of its data:
+
+```python
+{"type": "document", "media_type": "application/pdf", "bytes": 482113, "sha256": "<hex digest>"}
+```
+
+`bytes` is the size of the file as you gave it to `inference_pdf_part()`,
+before base64, and `sha256` is the SHA-256 of those bytes, so
+`hashlib.sha256(Path("report.pdf").read_bytes()).hexdigest()` tells which file
+a recorded request held. Keep the file yourself when you need it again.
+
+### Replay and logs with a PDF
+
+The PDF is part of the request body. To replay a request, send the same bytes
+in the same place among the parts with the same idempotency key. A PDF that was
+saved or exported again is a different body, even when its pages look the same,
+and the same key with a different body raises `ConflictError` (HTTP 409). Keep
+the file you sent.
+
+The SDK writes no PDF data to its logs or to the messages of the exceptions it
+raises.
+
 ## Provider controls
 
 Recorded inference supports these provider families, all with the same envelope:
@@ -264,7 +418,7 @@ during an active call is not recreated by the eventual provider response.
 ## Agent scaffold skill
 
 The SDK bundles `agent_scaffold/skills/mainsequence-inference/SKILL.md`.
-It explains client/Environment setup, full-context messages, image parts, thinking levels,
+It explains client/Environment setup, full-context messages, image and PDF parts, thinking levels,
 native options for OpenAI/Anthropic/Meta/Ollama/OpenRouter, provider storage versus
 Main Sequence history, structured results, idempotent replay, inspection and
 explicit deletion. The scaffold's managed instructions route direct model work

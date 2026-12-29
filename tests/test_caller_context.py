@@ -424,7 +424,13 @@ def test_the_telemetry_carrier_holds_both_headers_of_the_current_context():
     empty, carrier = _in_own_context(run)
 
     assert empty == {}
-    assert carrier == {"traceparent": TRACEPARENT, "baggage": "mainsequence.advisor.person=p+1"}
+    assert set(carrier) == {"traceparent", "baggage"}
+    assert carrier["traceparent"] == TRACEPARENT
+    # The value is what is carried; how a space is encoded is OpenTelemetry's
+    # choice (`+` before opentelemetry-api 1.46, `%20` from it).
+    assert dict(baggage.get_all(_with_baggage_header(carrier["baggage"], Context()))) == {
+        "mainsequence.advisor.person": "p 1"
+    }
 
 
 def test_platform_calls_carry_the_context_and_a_header_the_caller_sets_wins(platform):
