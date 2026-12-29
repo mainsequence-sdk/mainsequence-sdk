@@ -83,7 +83,9 @@ several page images, with or without `response_schema`:
 - A call whose messages hold only strings sends the same request as before. Idempotency is
   unchanged: the same body and key replay the recorded result, and the client does not retry.
 
-It needs a platform that accepts image parts. The guide describes it under "Text and image parts".
+It needs a platform that accepts image parts; an earlier platform answers `400` with the reason
+"Not a valid string." on the message's `content`. The guide describes it under "Text and image
+parts".
 
 ## [9.0.55] - 2026-12-28
 

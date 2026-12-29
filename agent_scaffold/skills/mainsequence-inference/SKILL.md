@@ -179,7 +179,9 @@ def read_invoice(client, page_paths, *, idempotency_key):
 - The client writes no image data to its logs or exception messages. Keep it out
   of your own logs as well: log the file name or a digest, not the part.
 - If the installed SDK lacks `inference_image_part`, or the platform refuses
-  image parts, report it. Do not fall back to a direct provider call.
+  image parts, report it. An earlier platform answers `400` with the reason
+  "Not a valid string." on the message's `content`. Do not fall back to a
+  direct provider call.
 
 ## Thinking and native provider options
 

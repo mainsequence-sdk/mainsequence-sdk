@@ -183,7 +183,9 @@ body, and the same key with a different body raises `ConflictError` (HTTP 409).
 The SDK writes no image data to its logs or to the messages of the exceptions it
 raises.
 
-Image parts need a platform that accepts them.
+Image parts need a platform that accepts them; an earlier platform answers `400`
+with the reason "Not a valid string." on the message's `content`, raised as
+`BadRequestError`.
 
 ## Provider controls
 
