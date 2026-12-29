@@ -134,6 +134,7 @@ class InferenceClient:
         idempotency_key: str,
         conversation_uid: str | UUID | None = None,
         custom_id: str | None = None,
+        model_provider_credential_uid: str | UUID | None = None,
         thinking_level: str | None = None,
         provider_options: dict[str, Any] | None = None,
         provider_storage: dict[str, Any] | None = None,
@@ -153,6 +154,8 @@ class InferenceClient:
         body = {"provider": provider, "model": model, "messages": deepcopy(messages)}
         if custom_id is not None:
             body["custom_id"] = custom_id
+        if model_provider_credential_uid is not None:
+            body["model_provider_credential_uid"] = str(UUID(str(model_provider_credential_uid)))
         if conversation_uid is not None:
             body["conversation_uid"] = str(UUID(str(conversation_uid)))
         for name, value in (
@@ -170,6 +173,10 @@ class InferenceClient:
         if (
             custom_id is not None
             and result.custom_id != body["custom_id"]
+        ) or (
+            model_provider_credential_uid is not None
+            and result.status == "completed"
+            and result.model_provider_credential_uid != body["model_provider_credential_uid"]
         ):
             raise InferenceTransportError(idempotency_key)
         return result

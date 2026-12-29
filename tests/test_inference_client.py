@@ -1,5 +1,6 @@
 from contextlib import nullcontext
 from unittest.mock import Mock
+from uuid import UUID
 
 import pytest
 import requests
@@ -181,6 +182,7 @@ def test_completion_subscription_is_optional_and_preserves_request_identity(tran
     )
     body = session.request.call_args.kwargs["json"]
     assert answer.custom_id == subscription_uid
+    assert "model_provider_credential_uid" not in body
     assert session.request.call_args.kwargs["headers"]["Idempotency-Key"] == "stable"
     if subscription_uid is None:
         assert "custom_id" not in body
@@ -199,3 +201,40 @@ def test_completion_does_not_accept_ignored_or_different_subscription(transport,
         )
     assert error.value.idempotency_key == "stable"
     assert session.request.call_count == 1
+
+
+@pytest.mark.parametrize("as_uuid", [False, True])
+def test_completion_sends_the_exact_credential_uid(transport, as_uuid):
+    session, response, _ = transport
+    credential_uid = "11111111-1111-4111-8111-111111111111"
+    response.json.return_value = result(model_provider_credential_uid=credential_uid)
+    answer = inference.InferenceClient().complete(
+        provider="openai", model="configured-model", messages=[], idempotency_key="stable",
+        model_provider_credential_uid=UUID(credential_uid) if as_uuid else credential_uid,
+    )
+    assert session.request.call_args.kwargs["json"]["model_provider_credential_uid"] == credential_uid
+    assert answer.model_provider_credential_uid == credential_uid
+
+
+@pytest.mark.parametrize("resolved", [None, "22222222-2222-4222-8222-222222222222"])
+def test_completion_rejects_success_for_an_unverified_credential(transport, resolved):
+    session, response, _ = transport
+    response.json.return_value = result(model_provider_credential_uid=resolved)
+    with pytest.raises(inference.InferenceTransportError) as error:
+        inference.InferenceClient().complete(
+            provider="openai", model="configured-model", messages=[], idempotency_key="stable",
+            model_provider_credential_uid="11111111-1111-4111-8111-111111111111",
+        )
+    assert error.value.idempotency_key == "stable"
+    assert session.request.call_count == 1
+
+
+def test_completion_preserves_pending_replay_before_credential_confirmation(transport):
+    _, response, _ = transport
+    response.status_code = 202
+    response.json.return_value = result(status="admitted")
+    answer = inference.InferenceClient().complete(
+        provider="openai", model="configured-model", messages=[], idempotency_key="stable",
+        model_provider_credential_uid="11111111-1111-4111-8111-111111111111",
+    )
+    assert answer.status == "admitted"

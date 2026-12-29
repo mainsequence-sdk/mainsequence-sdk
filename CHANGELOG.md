@@ -51,6 +51,18 @@ In `mainsequence.client`:
 The commands need a platform that serves these routes; an earlier platform answers `404`. The
 CLI reference describes them under "Base images".
 
+**Recorded inference with one exact credential.** `InferenceClient.complete()` accepts the
+optional `model_provider_credential_uid`, the UID of one stored model-provider credential in the
+client's Environment:
+
+- The request is bound to that credential. A completed result that names another credential, or
+  none, raises `InferenceTransportError` with the same idempotency key.
+- The OpenAI Codex provider runs through recorded inference with the UID of its sign-in
+  credential.
+- A call without the argument sends the same request as before.
+
+It needs a platform that accepts the selector; an earlier platform answers `400`.
+
 ## [9.0.55] - 2026-12-28
 
 **Local CodeRepository checkouts are created in `<base>/<organization>/code-repositories/`.**

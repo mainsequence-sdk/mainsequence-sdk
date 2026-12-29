@@ -51,6 +51,12 @@ for the chosen provider in the client's Environment. Omit the argument or pass
 unchanged. `result.custom_id` identifies the selected name; custom endpoints
 continue to use their existing identifier without this argument.
 
+For a specific approved credential, pass its UID as
+`model_provider_credential_uid` to `complete()`. Use the UID from the provider
+catalog in the selected Environment. On a server supporting this selector,
+the request binds to that authorized credential, and a completed result must
+return the same UID. Keep that UID in the request on every replay.
+
 `Agent.get_or_create_session(..., custom_id="openai-work")` supports the same
 optional choice when creating a handle. Reused sessions retain their bound
 credential. The client rejects a response that ignores an explicit name.
@@ -79,6 +85,7 @@ Recorded inference supports these provider families, all with the same envelope:
 | Family | Execution and native options |
 | --- | --- |
 | OpenAI | Responses/Chat Completions as selected by the catalog; `reasoning.effort` or `reasoning_effort`, `store`, `text` and other native body options |
+| OpenAI Codex | Codex Responses with the approved OAuth credential UID when the server supports direct Codex inference. The provider request uses `store: false`, and the common thinking level maps to `reasoning.effort`. |
 | Anthropic | Messages; native `thinking`, `output_config`, `max_tokens`; common thinking levels require a supported model mapping |
 | Meta | Chat Completions on Meta's Model API; common thinking levels `minimal` to `xhigh` compile to `reasoning_effort` (Meta has no `off`); native options are Chat Completions body fields |
 | Ollama | An Organization custom provider using its OpenAI-compatible API and native fields supported by that API |

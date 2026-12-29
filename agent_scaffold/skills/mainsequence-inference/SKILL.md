@@ -24,8 +24,9 @@ Select an exact available provider/model with configured credentials; examples
 below illustrate request shapes, not a guarantee that an account can use a model.
 Recorded inference runs the OpenAI, Anthropic, Meta and OpenRouter catalog
 providers and Organization custom providers with an OpenAI-compatible API (such
-as Ollama); any other catalog provider is rejected with HTTP 400 before a
-provider call.
+as Ollama). A server supporting direct Codex inference also accepts the OpenAI
+Codex OAuth provider with an exact approved credential UID. Unsupported providers
+return HTTP 400 before the provider call.
 There is no inference CLI command; use the Python client.
 
 For local CodeRepository code using human credentials, resolve the Environment
@@ -59,6 +60,12 @@ use through its policies. A missing or ambiguous explicit name fails; do not ret
 using a different credential. Recorded requests retain the exact credential UID for
 replay. Custom endpoints use their existing provider identifier and do not accept
 `custom_id`.
+
+When the caller has approved one specific stored credential, pass its
+`model_provider_credential_uid` to `client.complete()` on a server that
+supports the selector. Use the UID from the provider catalog for the current
+Environment. A completed response must identify that exact credential. Keep
+the UID and idempotency key together across retries.
 
 A credential's `user` policy authorizes its holders, including workload users,
 to use it and receive it in local Tau; a custom model provider's `user` policy lets
