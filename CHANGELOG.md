@@ -4,7 +4,7 @@ All notable changes to this project should be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows versioned releases.
 
-## [9.0.59] - Unreleased
+## [9.0.59] - 2026-12-30
 
 **`mainsequence base-images list` shows every base image.** The "Main Sequence" group listed the
 base image of Python repositories only. It now lists the base images of every repository type,
