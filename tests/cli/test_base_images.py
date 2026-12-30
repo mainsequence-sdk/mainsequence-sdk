@@ -27,6 +27,9 @@ IMAGE_ADDRESS = "registry.example.test/research/python:3.13"
 IMAGE_DIGEST = "sha256:" + "a" * 64
 API_ROOT = "https://backend.test/api/v1"
 NOT_PYTHON_313 = "The image runs Python 3.11. A base image needs Python 3.13 or newer."
+TENANCY_IMAGE_ADDRESS = (
+    "registry.example.test/platform-catalog/base_pod_images/node@sha256:" + "b" * 64
+)
 PYTHON_ONLY = "An image of your own can be registered for Python repositories only."
 BRANCHES_BUILD_ON_IT = (
     "This base image cannot be removed while branches build on it: analytics (main)."
@@ -154,13 +157,15 @@ def test_list_prints_the_platform_images_and_the_organization_images(
     def _platform(*, timeout=None):
         calls.append(("platform", timeout))
         return [
-            _platform_image(),
+            # No copy in the cloud account is told apart from a copy by the address.
+            _platform_image(tenancy_image_uri=None),
             _platform_image(
                 uid=OTHER_PLATFORM_IMAGE_UID,
                 title="Node 22",
                 code_repository_type="node",
                 version="v1.4.0",
                 tenancy_version="v1.4.0",
+                tenancy_image_uri=TENANCY_IMAGE_ADDRESS,
                 update_available=False,
                 update_status="succeeded",
             ),
@@ -185,6 +190,10 @@ def test_list_prints_the_platform_images_and_the_organization_images(
 
     assert result.exit_code == 0, result.output
     assert calls == [("platform", 8), ("organization", 8)]
+    # The copy's address is whole on a line of its own, and only for an image that has one.
+    lines = result.output.splitlines()
+    assert lines[lines.index("  Node 22") + 1] == f"    {TENANCY_IMAGE_ADDRESS}"
+    assert "  Python 3.13" not in lines
     assert rendered["tables"] == [
         (
             "Main Sequence",
@@ -1066,7 +1075,14 @@ def backend(cli_mod, monkeypatch):
 def test_list_reads_both_routes_through_the_sdk_client(cli_mod, runner, backend):
     second_page = f"{API_ROOT}/organization-base-images/?page=2"
     sent = backend(
-        _Response(200, [_platform_image(), _platform_image(uid=OTHER_PLATFORM_IMAGE_UID)]),
+        _Response(
+            200,
+            [
+                _platform_image(tenancy_image_uri=TENANCY_IMAGE_ADDRESS),
+                # A platform that does not send the address yet: the field is read as none.
+                _platform_image(uid=OTHER_PLATFORM_IMAGE_UID),
+            ],
+        ),
         _Response(200, _page(_organization_image(), next_url=second_page)),
         _Response(200, _page(_organization_image(uid=OTHER_ORGANIZATION_IMAGE_UID))),
     )
@@ -1091,6 +1107,8 @@ def test_list_reads_both_routes_through_the_sdk_client(cli_mod, runner, backend)
     ]
     assert listed["main_sequence"][0]["version"] == "v3.3.28"
     assert listed["main_sequence"][0]["tenancy_version"] == "v3.3.27"
+    assert listed["main_sequence"][0]["tenancy_image_uri"] == TENANCY_IMAGE_ADDRESS
+    assert listed["main_sequence"][1]["tenancy_image_uri"] is None
     assert listed["main_sequence"][0]["update_available"] is True
     assert [image["uid"] for image in listed["organization"]] == [
         ORGANIZATION_IMAGE_UID,

@@ -639,7 +639,11 @@ own.
   publishes, of every repository type: each image's newest published version,
   the version your Organization's cloud account holds, and how the two
   compare: "Update available", "Update pending", "Update running", "Update
-  failed" with the reason, or "Up to date". "Your Organization" has the images
+  failed" with the reason, or "Up to date". Under that table, each image your
+  cloud account holds a copy of is printed with the address of that copy, on a
+  line of its own so it can be copied. Pull it with your own access to that
+  cloud: the image is in your registry, and it does not pass through Main
+  Sequence. "Your Organization" has the images
   your Organization registered, each with the type of repositories it is for,
   its address and its state: "Not built on yet" until a build is made on it,
   then "Ready", or "Failed" with the reason.

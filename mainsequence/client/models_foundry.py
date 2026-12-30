@@ -73,6 +73,13 @@ class CodeRepositoryBaseImage(BasePydanticModel, BaseObjectOrm):
         None,
         description="Version the caller's cloud account holds, `None` when it holds none.",
     )
+    tenancy_image_uri: str | None = Field(
+        None,
+        description=(
+            "Address of the cloud account's own copy of the image, in its registry, "
+            "to pull it with your own access to that cloud. `None` when it holds none."
+        ),
+    )
     update_available: bool | None = Field(
         None,
         description="Whether a newer published version can be copied to the cloud account.",
@@ -1016,6 +1023,21 @@ class CodeRepositoryImage(CurrentCodeRepositoryBranchCollectionMixin, BasePydant
         ),
     )
     base_image: CodeRepositoryBaseImage | None = Field(None, description="Persisted parent base image")
+    image_uri: str | None = Field(
+        None,
+        description=(
+            "Address of the image in the registry of the Organization's cloud account, "
+            "to pull it with your own access to that cloud. Empty while it is not built."
+        ),
+    )
+    dependency_image_uri: str | None = Field(
+        None,
+        description=(
+            "Address of the dependency image this image was assembled on: the base image "
+            "with the repository's requirements installed and none of its code. `None` "
+            "when there is none."
+        ),
+    )
     tags: list[str] | None = Field(
         default=[], description="Observed registry tags for the code repository image"
     )

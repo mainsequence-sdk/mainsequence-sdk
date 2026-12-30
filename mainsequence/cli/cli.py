@@ -5510,6 +5510,14 @@ def _base_images_list_impl(*, timeout: int | None) -> None:
                 for image in platform_images
             ],
         )
+        # An address is printed on a line of its own, never in a table cell: a table folds
+        # a long address over several lines, and a folded address cannot be copied.
+        held = [image for image in platform_images if image.get("tenancy_image_uri")]
+        if held:
+            info("Where each image is in your cloud account, to pull it with your own access:")
+            for image in held:
+                typer.echo(f"  {image.get('title') or image.get('uid') or '-'}")
+                typer.echo(f"    {image.get('tenancy_image_uri')}")
     else:
         info("Main Sequence: no base images.")
 

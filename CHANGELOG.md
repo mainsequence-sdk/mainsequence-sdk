@@ -17,6 +17,22 @@ each with its type, as `base-images update` copies all of them
 It needs a platform that accepts `all` as a repository type on the base image list. An earlier
 platform refuses the request with the values it accepts, and the command prints that reason.
 
+**The SDK says where each image is.** The images your code runs on are in the registry of your
+Organization's own cloud account. Their addresses are now read, so you can pull an image with
+your own access to that cloud and run it on your computer:
+
+- `mainsequence base-images list` prints, under the "Main Sequence" table, each base image your
+  cloud account holds a copy of with the address of that copy, on a line of its own.
+  `CodeRepositoryBaseImage.tenancy_image_uri` is the same address, `None` while the cloud
+  account holds no copy.
+- `CodeRepositoryImage.image_uri` is a built image's address, and
+  `CodeRepositoryImage.dependency_image_uri` is the address of the image it was assembled on: the
+  base image with the repository's requirements installed and none of its code.
+  `mainsequence code-repository images list --json` carries both.
+
+A platform that does not send the addresses yet leaves the three fields as `None`, and
+`base-images list` prints no addresses.
+
 ## [9.0.57] - 2026-12-29
 
 **Recorded inference with a PDF.** On a `user` message of `InferenceClient.complete()`, the

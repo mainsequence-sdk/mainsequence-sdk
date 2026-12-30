@@ -33,6 +33,41 @@ def test_code_repository_image_accepts_creation_date():
     )
 
 
+def test_code_repository_image_reads_where_it_and_its_dependency_image_are():
+    payload = _code_repository_image_response(
+        uid="f3cb8477-df47-49cb-a151-80b746fb1243", build_error=False, is_ready=True
+    )
+
+    # A platform that does not send the addresses yet.
+    earlier = models_foundry_mod.CodeRepositoryImage.model_validate(
+        {
+            key: value
+            for key, value in payload.items()
+            if key not in {"image_uri", "dependency_image_uri"}
+        }
+    )
+    assert earlier.image_uri is None
+    assert earlier.dependency_image_uri is None
+
+    image = models_foundry_mod.CodeRepositoryImage.model_validate(
+        {
+            **payload,
+            "image_uri": "registry.example.test/code/demo@sha256:c0de",
+            "dependency_image_uri": "registry.example.test/deps/demo@sha256:de95",
+        }
+    )
+    assert image.image_uri == "registry.example.test/code/demo@sha256:c0de"
+    assert image.dependency_image_uri == "registry.example.test/deps/demo@sha256:de95"
+
+    # A build made before dependency images, or a Vite site: the address is none.
+    assert (
+        models_foundry_mod.CodeRepositoryImage.model_validate(
+            {**payload, "dependency_image_uri": None}
+        ).dependency_image_uri
+        is None
+    )
+
+
 @pytest.mark.parametrize("build_error", [False, True])
 def test_code_repository_image_accepts_boolean_build_error(build_error):
     image = models_foundry_mod.CodeRepositoryImage.model_validate(
