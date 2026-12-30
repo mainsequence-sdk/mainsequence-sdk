@@ -9,7 +9,7 @@ Parity with VS Code extension:
 - logout (clear tokens)
 - code-repository build_local_venv (create local .venv from pyproject + uv sync)
 - code-repository sync (uv lock + uv sync + requirements.txt export; no Git, no backend request)
-- code-repository build-docker-env (docker build + devcontainer config)
+- code-repository build-docker-env (pull or build the dependency image + devcontainer config)
 - local `.env` provisioning during set-up-locally writes the backend endpoint and no credential
 - refresh-token (renew the saved session; it belongs to the machine, not to a checkout)
 - auth token / auth status (hand the saved session to other local tools)
@@ -109,6 +109,7 @@ from .api import (
     get_code_repositories,
     get_code_repository_access,
     get_code_repository_branch,
+    get_code_repository_dependency_recipe,
     get_code_repository_image,
     get_code_repository_job,
     get_code_repository_job_access,
@@ -171,8 +172,14 @@ from .browser_auth import (
 )
 from .code_repository_status import detect_current_code_repository
 from .docker_utils import (
-    build_docker_environment,
+    build_dependency_image,
     compute_docker_image_ref,
+    dependency_input,
+    find_built_dependency_image,
+    image_registry_host,
+    pull_image,
+    registry_sign_in_command,
+    tag_image,
     write_devcontainer_config,
 )
 from .doctor import run_doctor
@@ -8246,7 +8253,20 @@ def code_repository_build_docker_env(
     ),
 ):
     """
-    Build a Docker image for the CodeRepository and optionally write devcontainer config.
+    Get the image the platform runs this repository's code on, and optionally write
+    devcontainer config.
+
+    The image is the repository's dependency image: its base image with what
+    `requirements.txt`, otherwise `pyproject.toml`, asks for installed, and none of
+    the repository's code. The platform runs the code from `/workspace` on it.
+
+    - When the platform already built that image for the same requirements as the
+      checkout has now, it is pulled from the registry of your Organization's cloud
+      account, with your own access to that cloud.
+    - Otherwise it is built on your computer with the platform's recipe, on the base
+      image the branch builds on. The base image is pulled from the same registry.
+
+    Either way the image is for `linux/amd64`, as on the platform.
 
     Parameters
     ----------
@@ -8255,39 +8275,123 @@ def code_repository_build_docker_env(
     path:
         Explicit local path.
     image_ref:
-        Explicit docker image tag/reference.
+        Local name for the image (default: computed from the folder and the commit).
     devcontainer:
-        Write `.devcontainer/devcontainer.json` after build.
+        Write `.devcontainer/devcontainer.json`, with the checkout at `/workspace`.
 
     Examples
     --------
     ```bash
-    mainsequence code-repository build-docker-env code-repository-uid-123
-    mainsequence code-repository build-docker-env --path . --image-ref ghcr.io/acme/proj:dev
+    mainsequence code-repository build-docker-env
+    mainsequence code-repository build-docker-env --path . --image-ref my-repository:dev
     mainsequence code-repository build-docker-env --path . --no-devcontainer
     ```
     """
+    _require_login()
+
     code_repository_dir = _resolve_code_repository_dir(code_repository_id, path)
-    dockerfile = code_repository_dir / "Dockerfile"
-    if not dockerfile.exists():
-        error("Dockerfile not found in the CodeRepository root.")
+    source = dependency_input(code_repository_dir)
+    if source is None:
+        error(
+            "The repository has no requirements.txt and no pyproject.toml in its root, "
+            "so there are no dependencies to install."
+        )
         raise typer.Exit(1)
 
+    try:
+        code_repository_branch_uid = _resolve_code_repository_branch_uid_for_command(
+            code_repository_id,
+            code_repository_dir=code_repository_dir,
+        )
+        branch = get_code_repository_branch(code_repository_branch_uid)
+        images = list_code_repository_images(
+            related_code_repository_branch_uid=code_repository_branch_uid,
+        )
+    except ApiError as e:
+        error(f"CodeRepository fetch failed: {e}")
+        raise typer.Exit(1) from e
+
+    # The base image the branch builds on: its Organization's own image when it has
+    # one, otherwise the copy of the Main Sequence image its cloud account holds.
+    own_base = branch.get("organization_base_image") or {}
+    default_base = branch.get("default_base_image") or {}
+    base_image_uid = str((own_base or default_base).get("uid") or "").strip()
+    base_image_uri = str(
+        own_base.get("image") or default_base.get("pinned_image_uri") or ""
+    ).strip()
+
     ref = (image_ref or "").strip() or compute_docker_image_ref(code_repository_dir)
+    built = find_built_dependency_image(
+        code_repository_dir, images, base_image_uid=base_image_uid
+    )
+
+    if built is not None:
+        dependency_image_uri = str(built.get("dependency_image_uri") or "").strip()
+        commit = str(built.get("code_repository_commit_hash") or "")[:12]
+        info(
+            f"The platform built this image for commit {commit}, "
+            f"with the same {source.name} as this checkout. Pulling it:"
+        )
+        typer.echo(f"  {dependency_image_uri}")
+        if pull_image(dependency_image_uri) != 0:
+            _report_registry_refusal(dependency_image_uri)
+            raise typer.Exit(1)
+        rc = tag_image(dependency_image_uri, ref)
+        if rc != 0:
+            error(f"The pulled image could not be named {ref} (exit {rc}).")
+            raise typer.Exit(rc)
+        success(f"Docker image pulled: {ref}")
+    else:
+        if not base_image_uri:
+            error(
+                "The branch's base image has no address in your cloud account yet, "
+                "so the image cannot be built here."
+            )
+            raise typer.Exit(1)
+        try:
+            recipe = get_code_repository_dependency_recipe()
+        except ApiError as e:
+            error(str(e))
+            raise typer.Exit(1) from e
+        info(
+            f"The platform has no image for this checkout's {source.name} yet. "
+            "Building it here with the platform's recipe, on the base image:"
+        )
+        typer.echo(f"  {base_image_uri}")
+        rc = build_dependency_image(
+            code_repository_dir,
+            recipe=recipe,
+            base_image_uri=base_image_uri,
+            image_ref=ref,
+        )
+        if rc != 0:
+            error(f"Docker build failed (exit {rc}).")
+            _report_registry_refusal(base_image_uri, failed=False)
+            raise typer.Exit(rc)
+        success(f"Docker image built: {ref}")
 
     if devcontainer:
         dc_path = write_devcontainer_config(code_repository_dir, ref)
         info(f"Devcontainer updated: {dc_path}")
+        info("Next step (VS Code): run 'Dev Containers: Reopen in Container'.")
+    info("The image has the dependencies and none of your code: your code goes at /workspace.")
 
-    with status(f"Building Docker image: {ref}"):
-        rc = build_docker_environment(code_repository_dir, ref)
 
-    if rc != 0:
-        error(f"Docker build failed (exit {rc}).")
-        raise typer.Exit(rc)
-
-    success(f"Docker image built: {ref}")
-    info("Next step (VS Code): run 'Dev Containers: Reopen in Container'.")
+def _report_registry_refusal(image_uri: str, *, failed: bool = True) -> None:
+    """
+    Say how to sign Docker in to the registry of an image. The image is in the
+    registry of the Organization's cloud account and is pulled with the person's
+    own access to that cloud; nothing is pulled through Main Sequence.
+    """
+    host = image_registry_host(image_uri)
+    if failed:
+        error(f"The image could not be pulled from {host}.")
+    info("The image is in the registry of your cloud account. Sign Docker in to it with:")
+    typer.echo(f"  {registry_sign_in_command(host)}")
+    info(
+        "If the sign-in or the pull is refused, ask the administrator of your cloud "
+        "for permission to pull from this registry."
+    )
 
 
 @code_repository.command("current")

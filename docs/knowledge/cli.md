@@ -5,7 +5,7 @@ This CLI mirrors key functionality from the MainSequence VS Code extension:
 - CodeRepository list + setup locally
 - Signed terminal support
 - Dependency sync (`uv lock`, `uv sync`, `requirements.txt` export)
-- Docker environment build + devcontainer config
+- The image the platform runs a repository's code on, pulled or built locally, + devcontainer config
 - Current code repository detection
 - SDK version status + update
 - Diagnostics (`doctor`)
@@ -121,9 +121,10 @@ mainsequence code-repository sync --path .
 # runs uv lock, uv sync and the locked runtime export to requirements.txt (dev group excluded);
 # no backend request and no Git command: commit and push the changed files yourself
 
-# Docker environment build
+# The image the platform runs the repository's code on
 mainsequence code-repository build-docker-env --path .
-# builds via docker buildx and writes .devcontainer/devcontainer.json
+# pulls the dependency image the platform built for these requirements, or builds it
+# with the platform's recipe, and writes .devcontainer/devcontainer.json (code at /workspace)
 
 # Current code repository status
 mainsequence code-repository current --debug --json

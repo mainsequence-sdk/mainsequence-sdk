@@ -14,6 +14,7 @@ Any behavioral differences vs the VS Code extension should be considered bugs.
 
 from __future__ import annotations
 
+import hashlib
 import importlib
 import importlib.metadata
 import json
@@ -966,6 +967,27 @@ def get_code_repository_branch(code_repository_branch_uid: str) -> dict[str, Any
     if not isinstance(payload, dict):
         raise ApiError("CodeRepositoryBranch fetch returned an unexpected payload.")
     return payload
+
+
+def get_code_repository_dependency_recipe() -> str:
+    """
+    The recipe the platform builds every dependency image with, as text.
+
+    The platform keeps the recipe; it is asked for each time an image is built
+    locally and no copy is kept here. The text is checked against the SHA-256
+    the platform sends with it.
+    """
+    r = authed("GET", "/api/v1/code-repository-dependency-recipe/")
+    if not r.ok:
+        raise ApiError(f"Dependency recipe fetch failed ({r.status_code}).")
+    payload = r.json()
+    recipe = payload.get("dockerfile") if isinstance(payload, dict) else None
+    if not isinstance(recipe, str) or not recipe.strip():
+        raise ApiError("Dependency recipe fetch returned an unexpected payload.")
+    checksum = str(payload.get("checksum") or "").strip()
+    if checksum and hashlib.sha256(recipe.encode("utf-8")).hexdigest() != checksum:
+        raise ApiError("The dependency recipe does not match its checksum.")
+    return recipe
 
 
 def get_code_repository_repository(

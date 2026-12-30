@@ -319,7 +319,7 @@ mainsequence code-repository sync
 mainsequence code-repository sync --path .
 # then commit and push uv.lock and requirements.txt with git
 
-# 5) Docker/devcontainer
+# 5) The image your code runs on, on your computer
 mainsequence code-repository build-docker-env --path .
 
 # 6) SDK maintenance
@@ -718,6 +718,55 @@ The same operations are available as `CodeRepositoryBaseImage.filter()`,
 `code_repository_type`, `python` by default, and every `OrganizationBaseImage`
 reads it. See
 [Dependencies and the deployed image](../knowledge/cli.md#dependencies-and-the-deployed-image).
+
+### The image your code runs on, on your computer
+
+```bash
+mainsequence code-repository build-docker-env
+mainsequence code-repository build-docker-env --path . --image-ref my-repository:dev
+mainsequence code-repository build-docker-env --path . --no-devcontainer
+```
+
+The platform runs a repository's code on its dependency image: the branch's
+base image with what the repository's root `requirements.txt`, otherwise its
+root `pyproject.toml`, asks for installed, and none of the repository's code.
+`build-docker-env` gets you that image, so you can try your code on it before
+you push. You need Docker, a sign-in (`mainsequence login`), and a checkout of
+a repository the platform knows, on a branch it knows.
+
+- **The platform already built the image for these requirements.** When a
+  build of the branch was made from the same dependency file as the checkout
+  has now, the command pulls that build's dependency image. Your code may have
+  changed since; only the dependency file is compared.
+- **The requirements changed, or nothing was built yet.** The command asks the
+  platform for its recipe and builds the image on your computer, on the base
+  image the branch builds on. Only the dependency file enters the build, not
+  your code. Package versions the file leaves open are resolved on the day of
+  the build, as on the platform.
+
+Both images are for `linux/amd64`, as on the platform, whatever processor your
+computer has. The image gets a local name, `<folder>-img:<commit>` unless
+`--image-ref` names another.
+
+The images are in the registry of your Organization's cloud account, and Docker
+pulls them with your own access to that cloud: nothing is pulled through Main
+Sequence. When Docker is refused, the command prints the sign-in command for
+that registry (`az acr login`, `gcloud auth configure-docker` or
+`aws ecr get-login-password`). If the sign-in is refused too, ask the
+administrator of your cloud for permission to pull from the registry.
+
+Unless `--no-devcontainer` is passed, the command writes
+`.devcontainer/devcontainer.json` with the image and with the checkout mounted
+at `/workspace`, where the platform puts the code. It sets those three keys on
+every run and keeps every other key of an existing file. In VS Code, run
+"Dev Containers: Reopen in Container". Without VS Code:
+
+```bash
+docker run --rm -it --platform linux/amd64 -v "$PWD":/workspace my-repository:dev bash
+```
+
+A repository with neither dependency file has no dependency image, and the
+command says so.
 
 ## Agents
 

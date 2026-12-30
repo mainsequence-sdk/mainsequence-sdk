@@ -33,6 +33,27 @@ your own access to that cloud and run it on your computer:
 A platform that does not send the addresses yet leaves the three fields as `None`, and
 `base-images list` prints no addresses.
 
+**`mainsequence code-repository build-docker-env` gets the image the platform runs your code
+on.** It built an image from a `Dockerfile` in the repository and mounted the checkout at
+`/app`. The platform does not build from a repository's `Dockerfile`: it installs the
+repository's requirements on the branch's base image and runs the code from `/workspace`. The
+command now gives you that image:
+
+- When the platform already built it for the same `requirements.txt`, otherwise
+  `pyproject.toml`, as the checkout has now, the command pulls that image from the registry of
+  your Organization's cloud account.
+- Otherwise it asks the platform for its recipe and builds the image on your computer, on the
+  base image the branch builds on. Only the dependency file enters the build.
+- The image is for `linux/amd64`. When Docker is refused by the registry, the command prints
+  the sign-in command for it.
+- `.devcontainer/devcontainer.json` mounts the checkout at `/workspace`. The command sets the
+  image, the folder and the mount on every run, and keeps every other key of an existing file.
+
+**Changed behaviour.** A repository's own `Dockerfile` is no longer read, and an existing
+devcontainer file that mounted the checkout at `/app` is moved to `/workspace`. The command
+needs a sign-in, a checkout on a branch the platform knows, and a platform that returns the
+recipe; an earlier platform answers the recipe request with 404, and the command prints that.
+
 ## [9.0.57] - 2026-12-29
 
 **Recorded inference with a PDF.** On a `user` message of `InferenceClient.complete()`, the
