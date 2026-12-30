@@ -641,9 +641,11 @@ own.
   compare: "Update available", "Update pending", "Update running", "Update
   failed" with the reason, or "Up to date". Under that table, each image your
   cloud account holds a copy of is printed with the address of that copy, on a
-  line of its own so it can be copied. Pull it with your own access to that
-  cloud: the image is in your registry, and it does not pass through Main
-  Sequence. "Your Organization" has the images
+  line of its own so it can be copied. The image is in your registry, and it
+  does not pass through Main Sequence. The commands that pull from that
+  registry, `code-repository build-docker-env` and
+  `code-repository run-locally`, sign Docker in to it for you.
+  "Your Organization" has the images
   your Organization registered, each with the type of repositories it is for,
   its address and its state: "Not built on yet" until a build is made on it,
   then "Ready", or "Failed" with the reason.
@@ -748,12 +750,26 @@ Both images are for `linux/amd64`, as on the platform, whatever processor your
 computer has. The image gets a local name, `<folder>-img:<commit>` unless
 `--image-ref` names another.
 
-The images are in the registry of your Organization's cloud account, and Docker
-pulls them with your own access to that cloud: nothing is pulled through Main
-Sequence. When Docker is refused, the command prints the sign-in command for
-that registry (`az acr login`, `gcloud auth configure-docker` or
-`aws ecr get-login-password`). If the sign-in is refused too, ask the
-administrator of your cloud for permission to pull from the registry.
+The images are in the registry of your Organization's cloud account, and
+Docker pulls them from there: nothing is pulled through Main Sequence. You do
+not sign Docker in yourself. Before it pulls or builds, the command asks the
+platform for a short-lived sign-in to that registry, which every person of the
+Organization gets, signs Docker in with it and says so:
+
+```text
+Signed Docker in to <registry> until 14:32.
+```
+
+The sign-in ends at the time shown, and the next run gets a new one. Docker
+keeps it the way it keeps any `docker login`.
+
+- **Image pulls are blocked for you.** An Organization admin can block people
+  or Teams from pulling images. The command then prints the platform's
+  message and stops without pulling.
+- **Your Organization's cloud does not give this sign-in yet, or the platform
+  cannot be reached.** The command goes on with the sign-in Docker already has
+  for that registry. If the pull then fails, it prints
+  `The image could not be pulled from <registry>.` and the platform's reason.
 
 Unless `--no-devcontainer` is passed, the command writes
 `.devcontainer/devcontainer.json` with the image and with the checkout mounted
@@ -856,8 +872,9 @@ does that build on your computer and serves the result.
    the install command and the build command (`npm ci` and `npm run build` for
    Vite), the environment variables, the output folder and the routing.
 2. The builder image is in the registry of your Organization's cloud account.
-   It is pulled with your own access to that cloud, once; when the pull is
-   refused, the command prints how to sign Docker in to that registry.
+   It is pulled once. Before the pull the command signs Docker in to that
+   registry for you, as `build-docker-env` does; when image pulls are blocked
+   for you, it prints the platform's message and stops.
 3. The two commands run in a container of that image, on a copy of the files
    of your checkout: the files Git tracks and the new ones it does not ignore,
    as they are now, pushed or not. Nothing is written into your checkout, so

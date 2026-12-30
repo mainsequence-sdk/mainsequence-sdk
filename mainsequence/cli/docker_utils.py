@@ -8,6 +8,7 @@ Docker environment helpers for `mainsequence code-repository build-docker-env`:
 - Create/update .devcontainer/devcontainer.json
 - Find the dependency image the platform already built for the checkout's
   requirements, and pull it from the registry of the Organization's cloud account
+- Sign Docker in to that registry with the sign-in the platform gives
 - Otherwise build that image locally with the platform's dependency recipe
 
 A dependency image is a base image with what the repository's requirements ask
@@ -197,22 +198,24 @@ def image_registry_host(image_uri: str) -> str:
     return image_uri.strip().split("/", 1)[0]
 
 
-def registry_sign_in_command(host: str) -> str:
+def sign_docker_in(registry: str, username: str, password: str) -> bool:
     """
-    The command that signs Docker in to a registry, by the cloud its name shows.
-    A registry of none of the three clouds gets Docker's own sign-in.
+    Sign Docker in to a registry (`docker login`); whether it worked.
+
+    The password goes to Docker on its standard input. It is never part of the
+    command line, which other programs of the computer can read, and Docker's
+    own output is not shown.
     """
-    if host.endswith(".azurecr.io"):
-        return f"az acr login --name {host[: -len('.azurecr.io')]}"
-    if host.endswith("-docker.pkg.dev") or host == "gcr.io" or host.endswith(".gcr.io"):
-        return f"gcloud auth configure-docker {host}"
-    ecr = re.fullmatch(r"\d+\.dkr\.ecr\.([a-z0-9-]+)\.amazonaws\.com", host)
-    if ecr:
-        return (
-            f"aws ecr get-login-password --region {ecr.group(1)} | "
-            f"docker login --username AWS --password-stdin {host}"
+    try:
+        p = subprocess.run(
+            ["docker", "login", registry, "--username", username, "--password-stdin"],
+            input=password,
+            capture_output=True,
+            text=True,
         )
-    return f"docker login {host}"
+    except OSError:
+        return False
+    return p.returncode == 0
 
 
 def pull_image(image_uri: str) -> int:

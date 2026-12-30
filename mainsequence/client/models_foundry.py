@@ -76,8 +76,9 @@ class CodeRepositoryBaseImage(BasePydanticModel, BaseObjectOrm):
     tenancy_image_uri: str | None = Field(
         None,
         description=(
-            "Address of the cloud account's own copy of the image, in its registry, "
-            "to pull it with your own access to that cloud. `None` when it holds none."
+            "Address of the cloud account's own copy of the image, in its registry. The "
+            "`mainsequence` command line signs Docker in to that registry before it pulls "
+            "from it. `None` when it holds none."
         ),
     )
     update_available: bool | None = Field(
@@ -1026,8 +1027,9 @@ class CodeRepositoryImage(CurrentCodeRepositoryBranchCollectionMixin, BasePydant
     image_uri: str | None = Field(
         None,
         description=(
-            "Address of the image in the registry of the Organization's cloud account, "
-            "to pull it with your own access to that cloud. Empty while it is not built."
+            "Address of the image in the registry of the Organization's cloud account. The "
+            "`mainsequence` command line signs Docker in to that registry before it pulls "
+            "from it. Empty while it is not built."
         ),
     )
     dependency_image_uri: str | None = Field(

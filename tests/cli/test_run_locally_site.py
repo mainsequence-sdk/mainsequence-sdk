@@ -10,7 +10,13 @@ import urllib.request
 
 import pytest
 
-BUILDER = "registry.example.azurecr.io/workload-default/node@sha256:" + "a" * 64
+REGISTRY = "registry.example.azurecr.io"
+BUILDER = f"{REGISTRY}/workload-default/node@sha256:" + "a" * 64
+PULL_PASSWORD = "s3cr3t-pull-password"
+BLOCKED = (
+    "Image pulls are blocked for you in this Organization. An Organization admin can "
+    "remove the block under Settings, Image pulls."
+)
 BUILD = {
     "key": "docs-site",
     "builder_image_uri": BUILDER,
@@ -51,7 +57,24 @@ def site_run(cli_mod, monkeypatch):
         "makes_output": True,
         "docker": [],
         "served": [],
+        "no_credential": None,
+        "credential_calls": 0,
     }
+
+    def _credential():
+        state["credential_calls"] += 1
+        if state["no_credential"] is not None:
+            raise state["no_credential"]
+        return {
+            "registry": REGISTRY,
+            "username": "pull-user",
+            "password": PULL_PASSWORD,
+            "expires_at": "2026-12-30T12:30:00Z",
+        }
+
+    def _login(registry, username, password):
+        state["docker"].append(("login", registry, username))
+        return True
 
     def _validate(code_repository_branch_uid, *, path, content):
         return {"valid": True, "errors": [], "starts": [], "builds": state["builds"]}
@@ -83,6 +106,8 @@ def site_run(cli_mod, monkeypatch):
     )
     monkeypatch.setattr(cli_mod, "validate_code_repository_workflow", _validate)
     monkeypatch.setattr(cli_mod, "image_exists", lambda ref: state["image_exists"])
+    monkeypatch.setattr(cli_mod, "get_image_pull_credential", _credential)
+    monkeypatch.setattr(cli_mod, "sign_docker_in", _login)
     monkeypatch.setattr(cli_mod, "pull_image", _pull)
     monkeypatch.setattr(cli_mod, "build_site_locally", _build)
     monkeypatch.setattr(cli_mod, "make_site_server", _make_server)
@@ -119,8 +144,10 @@ def test_a_site_is_built_with_the_platforms_commands_and_then_served(
     result = _run(cli_mod, runner, target)
 
     assert result.exit_code == 0, result.output
-    # The image is on this computer already, so nothing is pulled.
+    # The image is on this computer already, so nothing is pulled and the
+    # platform is not asked for a sign-in to the registry.
     assert site_run["docker"] == [("build", target, BUILD)]
+    assert site_run["credential_calls"] == 0
     # What is served is the build's output, in a folder outside the checkout.
     (directory, mode, entry, port), until = site_run["served"]
     assert directory == site_run["output"]
@@ -145,12 +172,16 @@ def test_the_builder_image_is_pulled_from_the_persons_registry_when_missing(
     result = _run(cli_mod, runner, target, "--port", "8081")
 
     assert result.exit_code == 0, result.output
-    assert [entry[0] for entry in site_run["docker"]] == ["pull", "build"]
-    assert site_run["docker"][0] == ("pull", BUILDER)
+    # Docker is signed in to the registry with the platform's sign-in, then pulls.
+    assert [entry[0] for entry in site_run["docker"]] == ["login", "pull", "build"]
+    assert site_run["docker"][:2] == [("login", REGISTRY, "pull-user"), ("pull", BUILDER)]
+    assert site_run["credential_calls"] == 1
+    assert f"Signed Docker in to {REGISTRY} until " in result.output
+    assert PULL_PASSWORD not in result.output
     assert site_run["served"][0][3] == 8081
 
 
-def test_a_refused_pull_says_how_to_sign_in_and_builds_nothing(
+def test_a_refused_pull_names_the_registry_and_builds_nothing(
     cli_mod, runner, git_checkout, site_run
 ):
     target = _checkout(git_checkout)
@@ -160,8 +191,31 @@ def test_a_refused_pull_says_how_to_sign_in_and_builds_nothing(
     result = _run(cli_mod, runner, target)
 
     assert result.exit_code == 1
-    assert "az acr login --name registry" in result.output
-    assert [entry[0] for entry in site_run["docker"]] == ["pull"]
+    assert f"The image could not be pulled from {REGISTRY}." in result.output
+    # The person is not sent to their cloud's sign-in, nor to its administrator.
+    for gone in ("az acr login", "docker login", "administrator"):
+        assert gone not in result.output
+    assert [entry[0] for entry in site_run["docker"]] == ["login", "pull"]
+    assert site_run["served"] == []
+
+
+def test_a_person_whose_pulls_are_blocked_is_told_so_and_nothing_is_pulled(
+    cli_mod, runner, git_checkout, site_run
+):
+    class _PlatformAnswer(Exception):
+        status_code = 403
+
+    blocked = cli_mod.ApiError(BLOCKED)
+    blocked.__cause__ = _PlatformAnswer(BLOCKED)
+    target = _checkout(git_checkout)
+    site_run["image_exists"] = False
+    site_run["no_credential"] = blocked
+
+    result = _run(cli_mod, runner, target)
+
+    assert result.exit_code == 1
+    assert BLOCKED in " ".join(result.output.split())
+    assert site_run["docker"] == []
     assert site_run["served"] == []
 
 

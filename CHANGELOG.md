@@ -4,6 +4,33 @@ All notable changes to this project should be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows versioned releases.
 
+## [9.0.60] - Unreleased
+
+**The command line signs Docker in to your cloud's registry for you.**
+`mainsequence code-repository build-docker-env`, and `mainsequence code-repository run-locally`
+with the key of a static site, pull images from the registry of your Organization's cloud
+account. You had to sign Docker in to that registry yourself, with your own access to that
+cloud; a refused pull printed your cloud's sign-in command and sent you to the administrator
+of your cloud. Now every person of the Organization gets a short-lived sign-in to that registry
+from the platform, and the command signs Docker in with it before it pulls or builds:
+
+- Before the pull, and before a local build (which pulls the base image), the command prints
+  `Signed Docker in to <registry> until <time>.` The platform is asked once in a command, and
+  not at all when `run-locally` finds the builder image on your computer already.
+- An Organization admin can block people or Teams from pulling images. For a blocked person the
+  command prints the platform's message and stops without pulling.
+- When your Organization's cloud does not give this sign-in yet, or the platform cannot be
+  reached, the command goes on with the sign-in Docker already has. If the pull then fails, it
+  prints `The image could not be pulled from <registry>.` and the platform's reason.
+- The password of the sign-in goes to `docker login` on its standard input. It is not part of
+  a command line, and it is not printed, logged or written to a file by the SDK.
+- The cloud sign-in commands (`az acr login`, `gcloud auth configure-docker`,
+  `aws ecr get-login-password`) are no longer printed, and `base-images list` no longer says to
+  pull with your own access.
+
+It needs a platform that gives the sign-in (`POST /api/v1/image-pull-credentials/`). With an
+earlier platform the command pulls with the sign-in Docker already has, as before.
+
 ## [9.0.59] - 2026-12-30
 
 **`mainsequence base-images list` shows every base image.** The "Main Sequence" group listed the

@@ -990,6 +990,53 @@ def get_code_repository_dependency_recipe() -> str:
     return recipe
 
 
+def get_image_pull_credential() -> dict[str, Any]:
+    """
+    A short-lived sign-in for the registry of the Organization's cloud account,
+    as the signed-in person: what `docker login` takes.
+
+    The platform answers `registry` (the registry's host), `username`,
+    `password` and `expires_at`. The password is a secret: it is handed to
+    Docker and is never printed, logged or written to a file here.
+
+    Raises:
+        ApiError: when the platform gives no sign-in. The message is the
+            platform's own text when it sent one. The platform's answer stays
+            the error's cause, with its `status_code` and `payload`: `403` when
+            image pulls are blocked for the person, `409` with the code
+            `image_pull_not_set_up` when the Organization's cloud does not have
+            this yet.
+    """
+    r = authed("POST", "/api/v1/image-pull-credentials/")
+    if not r.ok:
+        # The CLI imports the SDK client only where it needs it.
+        from mainsequence.client.exceptions import raise_for_response
+
+        try:
+            raise_for_response(r)
+        except Exception as e:
+            payload = getattr(e, "payload", None)
+            detail = payload.get("detail") if isinstance(payload, dict) else None
+            if r.status_code == 404:
+                # A platform that does not have the route yet.
+                raise ApiError("This platform gives no sign-in for image pulls yet.") from e
+            if isinstance(detail, str) and detail.strip():
+                raise ApiError(detail.strip()) from e
+            raise ApiError(
+                f"The platform gave no sign-in for image pulls ({r.status_code})."
+            ) from e
+    try:
+        payload = r.json()
+    except ValueError:
+        payload = None
+    if not isinstance(payload, dict) or not all(
+        isinstance(payload.get(name), str) and payload[name].strip()
+        for name in ("registry", "username", "password")
+    ):
+        raise ApiError("The platform's sign-in for image pulls came in an unexpected form.")
+    return payload
+
+
 def session_environment() -> dict[str, str]:
     """
     The variables that sign a program in to the platform as the current session.

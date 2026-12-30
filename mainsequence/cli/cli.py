@@ -120,6 +120,7 @@ from .api import (
     get_constant,
     get_constant_access,
     get_current_user_profile,
+    get_image_pull_credential,
     get_logged_user_details,
     get_or_create_agent_session,
     get_organization_base_image,
@@ -188,8 +189,8 @@ from .docker_utils import (
     image_registry_host,
     local_run_command,
     pull_image,
-    registry_sign_in_command,
     run_job_locally,
+    sign_docker_in,
     site_output_directory,
     start_server_locally,
     stop_container,
@@ -5538,7 +5539,10 @@ def _base_images_list_impl(*, timeout: int | None) -> None:
         # a long address over several lines, and a folded address cannot be copied.
         held = [image for image in platform_images if image.get("tenancy_image_uri")]
         if held:
-            info("Where each image is in your cloud account, to pull it with your own access:")
+            info(
+                "Where each image is in the registry of your cloud account. "
+                "The commands that pull from it sign Docker in for you:"
+            )
             for image in held:
                 typer.echo(f"  {image.get('title') or image.get('uid') or '-'}")
                 typer.echo(f"    {image.get('tenancy_image_uri')}")
@@ -8279,11 +8283,15 @@ def code_repository_build_docker_env(
 
     - When the platform already built that image for the same requirements as the
       checkout has now, it is pulled from the registry of your Organization's cloud
-      account, with your own access to that cloud.
+      account.
     - Otherwise it is built on your computer with the platform's recipe, on the base
       image the branch builds on. The base image is pulled from the same registry.
 
     Either way the image is for `linux/amd64`, as on the platform.
+
+    The command signs Docker in to that registry for you, with a short-lived
+    sign-in the platform gives each person of the Organization. An Organization
+    admin can block people or Teams from pulling images.
 
     Parameters
     ----------
@@ -8350,8 +8358,9 @@ def code_repository_build_docker_env(
             f"with the same {source.name} as this checkout. Pulling it:"
         )
         typer.echo(f"  {dependency_image_uri}")
+        not_signed_in = _sign_docker_in_to_registry_of(dependency_image_uri)
         if pull_image(dependency_image_uri) != 0:
-            _report_registry_refusal(dependency_image_uri)
+            _report_registry_refusal(dependency_image_uri, not_signed_in)
             raise typer.Exit(1)
         rc = tag_image(dependency_image_uri, ref)
         if rc != 0:
@@ -8375,6 +8384,8 @@ def code_repository_build_docker_env(
             "Building it here with the platform's recipe, on the base image:"
         )
         typer.echo(f"  {base_image_uri}")
+        # The build pulls the base image, so Docker is signed in before it.
+        not_signed_in = _sign_docker_in_to_registry_of(base_image_uri)
         rc = build_dependency_image(
             code_repository_dir,
             recipe=recipe,
@@ -8383,7 +8394,7 @@ def code_repository_build_docker_env(
         )
         if rc != 0:
             error(f"Docker build failed (exit {rc}).")
-            _report_registry_refusal(base_image_uri, failed=False)
+            _report_registry_refusal(base_image_uri, not_signed_in, failed=False)
             raise typer.Exit(rc)
         success(f"Docker image built: {ref}")
 
@@ -8394,21 +8405,70 @@ def code_repository_build_docker_env(
     info("The image has the dependencies and none of your code: your code goes at /workspace.")
 
 
-def _report_registry_refusal(image_uri: str, *, failed: bool = True) -> None:
+def _sign_docker_in_to_registry_of(image_uri: str) -> str | None:
     """
-    Say how to sign Docker in to the registry of an image. The image is in the
-    registry of the Organization's cloud account and is pulled with the person's
-    own access to that cloud; nothing is pulled through Main Sequence.
+    Sign Docker in to the registry of an image of the Organization's cloud
+    account, with the short-lived sign-in the platform gives each person of the
+    Organization.
+
+    It is called right before a pull, or a build that pulls its base image, and
+    not where a command finds the image on the computer already: the platform is
+    asked once in a command, and only when Docker is about to need the registry.
+
+    - Image pulls are blocked for the person: the platform's text is printed and
+      the command stops, without trying the pull.
+    - The platform gives no sign-in for another reason, or cannot be reached: the
+      command goes on with the sign-in Docker already has. The reason is
+      returned, for `_report_registry_refusal` to print if the pull then fails.
+
+    Returns `None` when Docker was signed in.
     """
     host = image_registry_host(image_uri)
+    try:
+        credential = get_image_pull_credential()
+    except NotLoggedIn as e:
+        error("Not logged in. Run: mainsequence login")
+        raise typer.Exit(1) from e
+    except ApiError as e:
+        if getattr(e.__cause__, "status_code", None) == 403:
+            error(str(e))
+            raise typer.Exit(1) from e
+        return str(e)
+    except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
+        # Never echo the exception: a transport error can carry request details.
+        return (
+            "The platform could not be reached for the sign-in to this registry "
+            f"({type(e).__name__})."
+        )
+    registry = credential["registry"].strip()
+    if registry.lower() != host.lower():
+        return f"The platform's sign-in is for {registry}, not for this registry."
+    # The password goes to Docker only: it is not printed, logged or kept.
+    if not sign_docker_in(registry, credential["username"], credential["password"]):
+        return f"Docker could not be signed in to {host} with the platform's sign-in."
+    until = ""
+    try:
+        expires_at = datetime.datetime.fromisoformat(str(credential.get("expires_at") or ""))
+        if expires_at.tzinfo is not None:
+            until = f" until {expires_at.astimezone().strftime('%H:%M')}"
+    except ValueError:
+        pass
+    info(f"Signed Docker in to {host}{until}.")
+    return None
+
+
+def _report_registry_refusal(
+    image_uri: str, not_signed_in: str | None, *, failed: bool = True
+) -> None:
+    """
+    Say that an image could not be pulled from its registry and, when the
+    platform gave no sign-in for it, the reason: `not_signed_in`, as
+    `_sign_docker_in_to_registry_of` returned it.
+    """
     if failed:
-        error(f"The image could not be pulled from {host}.")
-    info("The image is in the registry of your cloud account. Sign Docker in to it with:")
-    typer.echo(f"  {registry_sign_in_command(host)}")
-    info(
-        "If the sign-in or the pull is refused, ask the administrator of your cloud "
-        "for permission to pull from this registry."
-    )
+        error(f"The image could not be pulled from {image_registry_host(image_uri)}.")
+    if not_signed_in:
+        info(not_signed_in)
 
 
 def _run_site_locally(
@@ -8453,8 +8513,9 @@ def _run_site_locally(
             if not image_exists(image):
                 info("Pulling the builder image from the registry of your cloud:")
                 typer.echo(f"  {image}")
+                not_signed_in = _sign_docker_in_to_registry_of(image)
                 if pull_image(image) != 0:
-                    _report_registry_refusal(image)
+                    _report_registry_refusal(image, not_signed_in)
                     raise typer.Exit(1)
             output = pathlib.Path(built)
             try:
@@ -8551,10 +8612,11 @@ def code_repository_run_locally(
       address is printed and the output is shown until you press Ctrl+C.
 
     - A static site is built with the platform's install and build commands, in
-      the builder image of your cloud, pulled with your own access to it. Its
-      output folder is then served on this computer until you press Ctrl+C. The
-      site's workflow entry has to name its `framework`. The build gets no
-      sign-in, as on the platform.
+      the builder image of your cloud. The command signs Docker in to your
+      cloud's registry for you before it pulls that image. Its output folder is
+      then served on this computer until you press Ctrl+C. The site's workflow
+      entry has to name its `framework`. The build gets no sign-in, as on the
+      platform.
 
     The code is signed in to the platform as you: the container gets the session
     of this command line, so what the code asks of the platform is done with your
