@@ -43,8 +43,10 @@ class GitHubOrganization(BasePydanticModel, BaseObjectOrm):
 class CodeRepositoryBaseImage(BasePydanticModel, BaseObjectOrm):
     """A base image Main Sequence publishes for code repositories to build on.
 
-    `filter()` lists the published images; `code_repository_type` limits the
-    list to one repository type. The update fields say how the copy in the
+    `filter()` lists the published images of one repository type:
+    `code_repository_type` names it, and Python repositories are meant when it
+    is left out. `code_repository_type="all"` lists the images of every type.
+    The update fields say how the copy in the
     Organization's cloud account compares with the newest published version;
     `CloudTenancy.update_images()` copies the newest versions there. A base
     image nested in another object, such as a branch's `default_base_image`,
@@ -70,6 +72,13 @@ class CodeRepositoryBaseImage(BasePydanticModel, BaseObjectOrm):
     tenancy_version: str | None = Field(
         None,
         description="Version the caller's cloud account holds, `None` when it holds none.",
+    )
+    tenancy_image_uri: str | None = Field(
+        None,
+        description=(
+            "Address of the cloud account's own copy of the image, in its registry, "
+            "to pull it with your own access to that cloud. `None` when it holds none."
+        ),
     )
     update_available: bool | None = Field(
         None,
@@ -1014,6 +1023,21 @@ class CodeRepositoryImage(CurrentCodeRepositoryBranchCollectionMixin, BasePydant
         ),
     )
     base_image: CodeRepositoryBaseImage | None = Field(None, description="Persisted parent base image")
+    image_uri: str | None = Field(
+        None,
+        description=(
+            "Address of the image in the registry of the Organization's cloud account, "
+            "to pull it with your own access to that cloud. Empty while it is not built."
+        ),
+    )
+    dependency_image_uri: str | None = Field(
+        None,
+        description=(
+            "Address of the dependency image this image was assembled on: the base image "
+            "with the repository's requirements installed and none of its code. `None` "
+            "when there is none."
+        ),
+    )
     tags: list[str] | None = Field(
         default=[], description="Observed registry tags for the code repository image"
     )

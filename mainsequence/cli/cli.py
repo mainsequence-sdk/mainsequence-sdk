@@ -9,7 +9,7 @@ Parity with VS Code extension:
 - logout (clear tokens)
 - code-repository build_local_venv (create local .venv from pyproject + uv sync)
 - code-repository sync (uv lock + uv sync + requirements.txt export; no Git, no backend request)
-- code-repository build-docker-env (docker build + devcontainer config)
+- code-repository build-docker-env (pull or build the dependency image + devcontainer config)
 - local `.env` provisioning during set-up-locally writes the backend endpoint and no credential
 - refresh-token (renew the saved session; it belongs to the machine, not to a checkout)
 - auth token / auth status (hand the saved session to other local tools)
@@ -36,6 +36,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 from enum import Enum as PyEnum
@@ -109,6 +110,7 @@ from .api import (
     get_code_repositories,
     get_code_repository_access,
     get_code_repository_branch,
+    get_code_repository_dependency_recipe,
     get_code_repository_image,
     get_code_repository_job,
     get_code_repository_job_access,
@@ -159,10 +161,12 @@ from .api import (
     search_code_repositories,
     semantic_search_agents,
     send_agent_session_a2a_message,
+    session_environment,
     update_cloud_tenancy_images,
     update_code_repository_job_scheduled_command_args,
     update_organization_team,
     validate_code_repository_name,
+    validate_code_repository_workflow,
 )
 from .browser_auth import (
     BrowserAuthError,
@@ -171,8 +175,27 @@ from .browser_auth import (
 )
 from .code_repository_status import detect_current_code_repository
 from .docker_utils import (
-    build_docker_environment,
+    SiteOutputMissing,
+    build_dependency_image,
+    build_site_locally,
     compute_docker_image_ref,
+    container_output,
+    declared_build_variables,
+    dependency_input,
+    find_built_dependency_image,
+    follow_container,
+    image_exists,
+    image_registry_host,
+    local_run_command,
+    pull_image,
+    registry_sign_in_command,
+    run_job_locally,
+    site_output_directory,
+    start_server_locally,
+    stop_container,
+    tag_image,
+    wait_until_healthy,
+    workflow_files,
     write_devcontainer_config,
 )
 from .doctor import run_doctor
@@ -190,6 +213,7 @@ from .pydantic_cli import (
     pydantic_option,
 )
 from .sdk_utils import fetch_latest_sdk_version, normalize_version, read_local_sdk_version
+from .site_preview import make_site_server, serve_site
 from .ssh_utils import (
     ensure_key_for_repo,
     git_ssh_environment,
@@ -5510,6 +5534,14 @@ def _base_images_list_impl(*, timeout: int | None) -> None:
                 for image in platform_images
             ],
         )
+        # An address is printed on a line of its own, never in a table cell: a table folds
+        # a long address over several lines, and a folded address cannot be copied.
+        held = [image for image in platform_images if image.get("tenancy_image_uri")]
+        if held:
+            info("Where each image is in your cloud account, to pull it with your own access:")
+            for image in held:
+                typer.echo(f"  {image.get('title') or image.get('uid') or '-'}")
+                typer.echo(f"    {image.get('tenancy_image_uri')}")
     else:
         info("Main Sequence: no base images.")
 
@@ -8238,7 +8270,20 @@ def code_repository_build_docker_env(
     ),
 ):
     """
-    Build a Docker image for the CodeRepository and optionally write devcontainer config.
+    Get the image the platform runs this repository's code on, and optionally write
+    devcontainer config.
+
+    The image is the repository's dependency image: its base image with what
+    `requirements.txt`, otherwise `pyproject.toml`, asks for installed, and none of
+    the repository's code. The platform runs the code from `/workspace` on it.
+
+    - When the platform already built that image for the same requirements as the
+      checkout has now, it is pulled from the registry of your Organization's cloud
+      account, with your own access to that cloud.
+    - Otherwise it is built on your computer with the platform's recipe, on the base
+      image the branch builds on. The base image is pulled from the same registry.
+
+    Either way the image is for `linux/amd64`, as on the platform.
 
     Parameters
     ----------
@@ -8247,39 +8292,478 @@ def code_repository_build_docker_env(
     path:
         Explicit local path.
     image_ref:
-        Explicit docker image tag/reference.
+        Local name for the image (default: computed from the folder and the commit).
     devcontainer:
-        Write `.devcontainer/devcontainer.json` after build.
+        Write `.devcontainer/devcontainer.json`, with the checkout at `/workspace`.
 
     Examples
     --------
     ```bash
-    mainsequence code-repository build-docker-env code-repository-uid-123
-    mainsequence code-repository build-docker-env --path . --image-ref ghcr.io/acme/proj:dev
+    mainsequence code-repository build-docker-env
+    mainsequence code-repository build-docker-env --path . --image-ref my-repository:dev
     mainsequence code-repository build-docker-env --path . --no-devcontainer
     ```
     """
+    _require_login()
+
     code_repository_dir = _resolve_code_repository_dir(code_repository_id, path)
-    dockerfile = code_repository_dir / "Dockerfile"
-    if not dockerfile.exists():
-        error("Dockerfile not found in the CodeRepository root.")
+    source = dependency_input(code_repository_dir)
+    if source is None:
+        error(
+            "The repository has no requirements.txt and no pyproject.toml in its root, "
+            "so there are no dependencies to install."
+        )
         raise typer.Exit(1)
 
+    try:
+        code_repository_branch_uid = _resolve_code_repository_branch_uid_for_command(
+            code_repository_id,
+            code_repository_dir=code_repository_dir,
+        )
+        branch = get_code_repository_branch(code_repository_branch_uid)
+        images = list_code_repository_images(
+            related_code_repository_branch_uid=code_repository_branch_uid,
+        )
+    except ApiError as e:
+        error(f"CodeRepository fetch failed: {e}")
+        raise typer.Exit(1) from e
+
+    # The base image the branch builds on: its Organization's own image when it has
+    # one, otherwise the copy of the Main Sequence image its cloud account holds.
+    own_base = branch.get("organization_base_image") or {}
+    default_base = branch.get("default_base_image") or {}
+    base_image_uid = str((own_base or default_base).get("uid") or "").strip()
+    base_image_uri = str(
+        own_base.get("image") or default_base.get("pinned_image_uri") or ""
+    ).strip()
+
     ref = (image_ref or "").strip() or compute_docker_image_ref(code_repository_dir)
+    built = find_built_dependency_image(
+        code_repository_dir, images, base_image_uid=base_image_uid
+    )
+
+    if built is not None:
+        dependency_image_uri = str(built.get("dependency_image_uri") or "").strip()
+        commit = str(built.get("code_repository_commit_hash") or "")[:12]
+        info(
+            f"The platform built this image for commit {commit}, "
+            f"with the same {source.name} as this checkout. Pulling it:"
+        )
+        typer.echo(f"  {dependency_image_uri}")
+        if pull_image(dependency_image_uri) != 0:
+            _report_registry_refusal(dependency_image_uri)
+            raise typer.Exit(1)
+        rc = tag_image(dependency_image_uri, ref)
+        if rc != 0:
+            error(f"The pulled image could not be named {ref} (exit {rc}).")
+            raise typer.Exit(rc)
+        success(f"Docker image pulled: {ref}")
+    else:
+        if not base_image_uri:
+            error(
+                "The branch's base image has no address in your cloud account yet, "
+                "so the image cannot be built here."
+            )
+            raise typer.Exit(1)
+        try:
+            recipe = get_code_repository_dependency_recipe()
+        except ApiError as e:
+            error(str(e))
+            raise typer.Exit(1) from e
+        info(
+            f"The platform has no image for this checkout's {source.name} yet. "
+            "Building it here with the platform's recipe, on the base image:"
+        )
+        typer.echo(f"  {base_image_uri}")
+        rc = build_dependency_image(
+            code_repository_dir,
+            recipe=recipe,
+            base_image_uri=base_image_uri,
+            image_ref=ref,
+        )
+        if rc != 0:
+            error(f"Docker build failed (exit {rc}).")
+            _report_registry_refusal(base_image_uri, failed=False)
+            raise typer.Exit(rc)
+        success(f"Docker image built: {ref}")
 
     if devcontainer:
         dc_path = write_devcontainer_config(code_repository_dir, ref)
         info(f"Devcontainer updated: {dc_path}")
+        info("Next step (VS Code): run 'Dev Containers: Reopen in Container'.")
+    info("The image has the dependencies and none of your code: your code goes at /workspace.")
 
-    with status(f"Building Docker image: {ref}"):
-        rc = build_docker_environment(code_repository_dir, ref)
 
+def _report_registry_refusal(image_uri: str, *, failed: bool = True) -> None:
+    """
+    Say how to sign Docker in to the registry of an image. The image is in the
+    registry of the Organization's cloud account and is pulled with the person's
+    own access to that cloud; nothing is pulled through Main Sequence.
+    """
+    host = image_registry_host(image_uri)
+    if failed:
+        error(f"The image could not be pulled from {host}.")
+    info("The image is in the registry of your cloud account. Sign Docker in to it with:")
+    typer.echo(f"  {registry_sign_in_command(host)}")
+    info(
+        "If the sign-in or the pull is refused, ask the administrator of your cloud "
+        "for permission to pull from this registry."
+    )
+
+
+def _run_site_locally(
+    code_repository_dir: pathlib.Path,
+    key: str,
+    build: dict,
+    *,
+    workflow_text: str,
+    local_port: int | None,
+) -> None:
+    """Build a static site with the platform's answer and serve its output folder."""
+    commands = [
+        str(command)
+        for command in (build.get("install_command"), build.get("build_command"))
+        if command
+    ]
+    left_out = sorted(
+        set(declared_build_variables(workflow_text, key)) - set(build.get("env") or {})
+    )
+    with tempfile.TemporaryDirectory(prefix="mainsequence-site-") as built:
+        if commands:
+            image = str(build.get("builder_image_uri") or "").strip()
+            if not image:
+                error(
+                    "Your cloud's registry holds no builder image for Node "
+                    f"{build.get('node_version')} yet, so the site cannot be built here."
+                )
+                raise typer.Exit(1)
+            info(f"Building the site {key} as the platform would:")
+            for command in commands:
+                typer.echo(f"  {command}")
+            where = str(build.get("root_directory") or "").strip("/") or "the repository's root"
+            info(
+                f"On Node {build.get('node_version')}, in {where}, on a copy of your files: "
+                "nothing is written into your checkout."
+            )
+            if left_out:
+                warn(
+                    "Not set here, because they name an API and get its identifier at a "
+                    "deployment: " + ", ".join(left_out)
+                )
+            if not image_exists(image):
+                info("Pulling the builder image from the registry of your cloud:")
+                typer.echo(f"  {image}")
+                if pull_image(image) != 0:
+                    _report_registry_refusal(image)
+                    raise typer.Exit(1)
+            output = pathlib.Path(built)
+            try:
+                rc = build_site_locally(code_repository_dir, build, output)
+            except SiteOutputMissing as e:
+                error(
+                    f"The build left no folder {build.get('output_directory')}. "
+                    "On the platform this deployment fails."
+                )
+                raise typer.Exit(1) from e
+            except RuntimeError as e:
+                error(str(e))
+                raise typer.Exit(1) from e
+            if rc != 0:
+                error(
+                    f"The build ended with exit code {rc}. On the platform this deployment fails."
+                )
+                raise typer.Exit(rc)
+        else:
+            output = site_output_directory(code_repository_dir, build)
+            if not output.is_dir():
+                error(
+                    f"There is no folder {build.get('output_directory')} to serve. "
+                    "On the platform this deployment fails."
+                )
+                raise typer.Exit(1)
+        try:
+            server = make_site_server(
+                output,
+                routing_mode=build.get("routing_mode"),
+                spa_entry_file=build.get("spa_entry_file"),
+                port=local_port,
+            )
+        except OSError as e:
+            error(f"The site could not be served: {e}")
+            info("Choose another port with --port.")
+            raise typer.Exit(1) from e
+        success(
+            f"The site is built. It answers at http://127.0.0.1:{server.server_address[1]}. "
+            "Press Ctrl+C to stop it."
+        )
+        info(
+            "It is served on its own, not inside Command Center, so what it reads from "
+            "Command Center is missing here."
+        )
+        serve_site(server)
+
+
+@code_repository.command("run-locally")
+def code_repository_run_locally(
+    key: str | None = typer.Argument(
+        None,
+        help="The `key` of a Job, API, Agent or static site in a workflow file of the repository",
+    ),
+    list_keys: bool = typer.Option(
+        False,
+        "--list",
+        help="Print the keys that can be started, one per line with its kind, and start nothing",
+    ),
+    path: str | None = typer.Option(None, "--path", help="CodeRepository directory"),
+    image_ref: str | None = typer.Option(
+        None,
+        "--image-ref",
+        help="The image to run on (default: the one build-docker-env made for this checkout)",
+    ),
+    local_port: int | None = typer.Option(
+        None,
+        "--port",
+        help=(
+            "The port of this computer an API, an Agent or a site answers on "
+            "(default: the platform's; for a site, a free one)"
+        ),
+    ),
+    no_sign_in: bool = typer.Option(
+        False,
+        "--no-sign-in",
+        help="Start the code without your sign-in: what it asks of the platform is refused",
+    ),
+):
+    """
+    Start one Job, API or Agent of the repository on this computer, the way the
+    platform would start it, or build and serve one static site the way the
+    platform would build it.
+
+    The platform reads the workflow file as it is in the checkout and answers how
+    it would start the resource: its command, folder, environment, port and limits.
+    The command starts that in a container of the image `build-docker-env` made,
+    with the checkout at `/workspace`.
+
+    - A Job runs to its end, with its output here. It passed when its exit code is 0,
+      as on the platform.
+    - An API or an Agent is started and its health path is asked, as the platform
+      does before it sends requests to a new deployment. When it answers, the
+      address is printed and the output is shown until you press Ctrl+C.
+
+    - A static site is built with the platform's install and build commands, in
+      the builder image of your cloud, pulled with your own access to it. Its
+      output folder is then served on this computer until you press Ctrl+C. The
+      site's workflow entry has to name its `framework`. The build gets no
+      sign-in, as on the platform.
+
+    The code is signed in to the platform as you: the container gets the session
+    of this command line, so what the code asks of the platform is done with your
+    rights. On the platform the resource has its own identity, not yours, so what
+    it is allowed there can differ. Pass `--no-sign-in` to start it without a
+    sign-in, for code you do not want to act as you.
+
+    Nothing is created or deployed on the platform.
+
+    With `--list` nothing is started: the command prints one line for each
+    resource that can be started, its `key`, a tab and its kind (`job`,
+    `fastapi`, `harness_agent` or `static_site`), for a tool to read.
+
+    Parameters
+    ----------
+    key:
+        The `key` of the Job, API or Agent in `.mainsequence/workflows/*.yaml`.
+    list_keys:
+        Print the keys that can be started and start nothing.
+    path:
+        Explicit local path.
+    image_ref:
+        The image to run on.
+    local_port:
+        The port of this computer the server answers on, when the platform's
+        port is taken here. Inside the container the server listens on the
+        platform's port all the same.
+    no_sign_in:
+        Start the code without your sign-in.
+
+    Examples
+    --------
+    ```bash
+    mainsequence code-repository build-docker-env
+    mainsequence code-repository run-locally daily-prices
+    mainsequence code-repository run-locally prices-api --port 8080
+    mainsequence code-repository run-locally prices-api --image-ref my-repository:dev
+    mainsequence code-repository run-locally daily-prices --no-sign-in
+    mainsequence code-repository run-locally --list
+    ```
+    """
+    if list_keys and key:
+        error("Give a key or --list, not both.")
+        raise typer.Exit(2)
+    if not list_keys and not key:
+        error("Give the key of the resource to start, or --list to see the keys.")
+        raise typer.Exit(2)
+
+    session = _require_login()
+
+    code_repository_dir = _resolve_code_repository_dir(None, path)
+    files = workflow_files(code_repository_dir)
+    if not files:
+        if list_keys:
+            return
+        error("The repository has no workflow file in .mainsequence/workflows.")
+        raise typer.Exit(1)
+
+    try:
+        code_repository_branch_uid = _resolve_code_repository_branch_uid_for_command(
+            None,
+            code_repository_dir=code_repository_dir,
+        )
+        start = None
+        build = None
+        build_file_text = ""
+        listed: list[tuple[str, str]] = []
+        declared: list[str] = []
+        not_valid: list[tuple[str, list[dict]]] = []
+        for file_path in files:
+            relative = file_path.relative_to(code_repository_dir).as_posix()
+            answer = validate_code_repository_workflow(
+                code_repository_branch_uid,
+                path=relative,
+                content=file_path.read_text(encoding="utf-8"),
+            )
+            # A file that cannot be applied yet still says how its resources
+            # would start: code that is not pushed is what a local run is for.
+            if not answer.get("valid"):
+                not_valid.append((relative, list(answer.get("errors") or [])))
+            for candidate in answer.get("starts") or []:
+                declared.append(str(candidate.get("key")))
+                listed.append((str(candidate.get("key")), str(candidate.get("kind"))))
+                if start is None and candidate.get("key") == key:
+                    start = candidate
+            for candidate in answer.get("builds") or []:
+                declared.append(str(candidate.get("key")))
+                listed.append((str(candidate.get("key")), "static_site"))
+                if build is None and candidate.get("key") == key:
+                    build = candidate
+                    build_file_text = file_path.read_text(encoding="utf-8")
+            if not list_keys and (start is not None or build is not None):
+                break
+    except ApiError as e:
+        error(str(e))
+        raise typer.Exit(1) from e
+
+    if list_keys:
+        # For a tool to read: nothing but `key<TAB>kind` lines on the output.
+        for listed_key, kind in listed:
+            typer.echo(f"{listed_key}\t{kind}")
+        return
+
+    if start is None and build is not None:
+        _run_site_locally(
+            code_repository_dir,
+            key,
+            build,
+            workflow_text=build_file_text,
+            local_port=local_port,
+        )
+        return
+
+    if start is None:
+        error(f"No Job, API, Agent or site that can be started has the key {key}.")
+        if declared:
+            info("The keys that can be started: " + ", ".join(declared))
+        for relative, issues in not_valid:
+            warn(f"The platform found errors in {relative}:")
+            for issue in issues:
+                typer.echo(f"  {issue.get('path') or '-'}: {issue.get('detail') or issue.get('code')}")
+        raise typer.Exit(1)
+
+    ref = (image_ref or "").strip() or compute_docker_image_ref(code_repository_dir)
+    if not image_exists(ref):
+        error(f"Docker has no image {ref} on this computer.")
+        info("Get it first with: mainsequence code-repository build-docker-env")
+        raise typer.Exit(1)
+
+    kind = str(start.get("kind"))
+    info(f"Starting {kind} {key} as the platform would:")
+    typer.echo("  " + " ".join(str(part) for part in start["command"]))
+    info(
+        f"On {ref}, with this checkout at /workspace, "
+        f"{start['cpu_limit']} of CPU and {start['memory_limit']} of memory."
+    )
+
+    sign_in: dict[str, str] = {}
+    if no_sign_in:
+        info("Not signed in to the platform: what the code asks of it is refused.")
+    else:
+        try:
+            sign_in = session_environment()
+        except NotLoggedIn as e:
+            error(str(e))
+            raise typer.Exit(1) from e
+        who = str((session or {}).get("username") or "").strip()
+        info(
+            "Signed in to the platform as "
+            + (who or "you")
+            + ": the code acts as you, with your rights."
+        )
+        info(
+            "On the platform it has its own identity, so what it is allowed there can differ. "
+            "Pass --no-sign-in to start it without your sign-in."
+        )
+
+    port = start.get("port")
+    if not port:
+        rc = run_job_locally(
+            local_run_command(
+                code_repository_dir, start, image_ref=ref, pass_environment=sign_in
+            ),
+            sign_in,
+        )
+        if rc != 0:
+            error(f"The Job ended with exit code {rc}. On the platform this run fails.")
+            raise typer.Exit(rc)
+        success("The Job ended with exit code 0. On the platform this run succeeds.")
+        return
+
+    name = "mainsequence-" + re.sub(r"[^a-z0-9_.-]+", "-", key.lower()).strip("-")
+    stop_container(name)
+    published = local_port or port
+    command = local_run_command(
+        code_repository_dir,
+        start,
+        image_ref=ref,
+        name=name,
+        remove=False,
+        local_port=published,
+        pass_environment=sign_in,
+    )
+    rc, refusal = start_server_locally(command, sign_in)
     if rc != 0:
-        error(f"Docker build failed (exit {rc}).")
-        raise typer.Exit(rc)
-
-    success(f"Docker image built: {ref}")
-    info("Next step (VS Code): run 'Dev Containers: Reopen in Container'.")
+        error("Docker could not start the container:")
+        typer.echo(refusal)
+        if "port is already allocated" in refusal or "address already in use" in refusal:
+            info(f"Port {published} is taken on this computer. Choose another with --port.")
+        stop_container(name)
+        raise typer.Exit(1)
+    health_url = f"http://127.0.0.1:{published}{start.get('health_path') or '/'}"
+    try:
+        with status(f"Waiting for {start.get('health_path')} to answer"):
+            healthy = wait_until_healthy(name, health_url)
+        if not healthy:
+            error(
+                f"{start.get('health_path')} did not answer. "
+                "On the platform this deployment does not start."
+            )
+            typer.echo(container_output(name))
+            raise typer.Exit(1)
+        success(
+            f"{start.get('health_path')} answered. On the platform this deployment starts."
+        )
+        info(f"It answers at http://127.0.0.1:{published}. Press Ctrl+C to stop it.")
+        follow_container(name)
+    finally:
+        stop_container(name)
 
 
 @code_repository.command("current")

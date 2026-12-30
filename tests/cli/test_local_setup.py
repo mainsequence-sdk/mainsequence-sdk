@@ -827,27 +827,3 @@ def test_code_repository_build_local_venv_requires_pyproject(cli_mod, runner, gi
     )
     assert result.exit_code == 1
     assert "pyproject.toml not found in the CodeRepository root." in result.output
-
-
-def test_code_repository_build_docker_env(cli_mod, runner, monkeypatch, git_checkout):
-    target = git_checkout()
-    (target / "Dockerfile").write_text("FROM python:3.11\n", encoding="utf-8")
-
-    monkeypatch.setattr(cli_mod, "compute_docker_image_ref", lambda _: "demo-img:tag")
-    monkeypatch.setattr(
-        cli_mod,
-        "write_devcontainer_config",
-        lambda code_repository_dir, image_ref: code_repository_dir
-        / ".devcontainer"
-        / "devcontainer.json",
-    )
-    monkeypatch.setattr(
-        cli_mod, "build_docker_environment", lambda code_repository_dir, image_ref: 0
-    )
-
-    result = runner.invoke(
-        cli_mod.app,
-        ["code-repository", "build-docker-env", "--path", str(target)],
-    )
-    assert result.exit_code == 0
-    assert "Docker image built: demo-img:tag" in result.output

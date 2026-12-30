@@ -5,7 +5,7 @@ This CLI mirrors key functionality from the MainSequence VS Code extension:
 - CodeRepository list + setup locally
 - Signed terminal support
 - Dependency sync (`uv lock`, `uv sync`, `requirements.txt` export)
-- Docker environment build + devcontainer config
+- The image the platform runs a repository's code on, pulled or built locally, + devcontainer config
 - Current code repository detection
 - SDK version status + update
 - Diagnostics (`doctor`)
@@ -121,9 +121,25 @@ mainsequence code-repository sync --path .
 # runs uv lock, uv sync and the locked runtime export to requirements.txt (dev group excluded);
 # no backend request and no Git command: commit and push the changed files yourself
 
-# Docker environment build
+# The image the platform runs the repository's code on
 mainsequence code-repository build-docker-env --path .
-# builds via docker buildx and writes .devcontainer/devcontainer.json
+# pulls the dependency image the platform built for these requirements, or builds it
+# with the platform's recipe, and writes .devcontainer/devcontainer.json (code at /workspace)
+
+# Start one Job, API or Agent of the workflow files on that image, as the platform would
+mainsequence code-repository run-locally <KEY> --path .
+# the platform answers the command, environment, port, health path and limits from the
+# workflow file in the checkout; a Job is judged by its exit code, an API or an Agent by
+# its health path (--port when the platform's port is taken on this computer); the code is
+# signed in as you, not as the resource's own identity (--no-sign-in to start it without)
+# with the key of a static site that names its framework: the platform answers the builder
+# image, the install and build commands, the environment, the output folder and the routing;
+# the site is built in that image on a copy of the checkout's files (nothing is written into
+# the checkout) and served at http://127.0.0.1:<port> until Ctrl+C; build variables that name
+# an API are not set; the site is served on its own, not inside Command Center
+mainsequence code-repository run-locally --list --path .
+# starts nothing: one line per resource that can be started, `key<TAB>kind`
+# (job, fastapi, harness_agent, static_site), for a tool to read
 
 # Current code repository status
 mainsequence code-repository current --debug --json

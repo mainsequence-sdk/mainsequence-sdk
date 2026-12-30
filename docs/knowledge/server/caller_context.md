@@ -170,10 +170,20 @@ A span your own OpenTelemetry instrumentation records wins.
 
 **Every log line** written as JSON through the SDK's logger carries the current
 span's `trace_id` and `span_id` at the top level, and `null` without a current
-span. `parent_span_id` is set only for a span your own instrumentation
-records; the hop's own line names the parent of the release's or run's span.
-The nested `span` object, set only for a recording span, is still written next
-to them; it is deprecated and will be removed in a later minor release.
+span. `parent_span_id` depends on where the line is written:
+
+- **While a FastAPI release handles a request**, it is the span the request
+  arrived with, as on the request's own log line, and `null` when the request
+  brought no valid `traceparent`. The runtime layers put the request's three
+  ids on each line, so inside a span your own instrumentation records,
+  `trace_id` and `span_id` are still the request's.
+- **Anywhere else**, such as in a Job run, it is set only for a span your own
+  instrumentation records. The parent of a Job run's span is on the run's own
+  line, which the platform writes.
+
+The nested `span` object, set only for a recording span, holds that span's ids
+and is still written next to them; it is deprecated and will be removed in a
+later minor release.
 
 **Each call the SDK makes to the platform** gets a new span id, a child of the
 current span, sent as its `traceparent`, and writes one log line when it ends:

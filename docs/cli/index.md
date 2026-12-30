@@ -319,7 +319,7 @@ mainsequence code-repository sync
 mainsequence code-repository sync --path .
 # then commit and push uv.lock and requirements.txt with git
 
-# 5) Docker/devcontainer
+# 5) The image your code runs on, on your computer
 mainsequence code-repository build-docker-env --path .
 
 # 6) SDK maintenance
@@ -639,7 +639,11 @@ own.
   publishes, of every repository type: each image's newest published version,
   the version your Organization's cloud account holds, and how the two
   compare: "Update available", "Update pending", "Update running", "Update
-  failed" with the reason, or "Up to date". "Your Organization" has the images
+  failed" with the reason, or "Up to date". Under that table, each image your
+  cloud account holds a copy of is printed with the address of that copy, on a
+  line of its own so it can be copied. Pull it with your own access to that
+  cloud: the image is in your registry, and it does not pass through Main
+  Sequence. "Your Organization" has the images
   your Organization registered, each with the type of repositories it is for,
   its address and its state: "Not built on yet" until a build is made on it,
   then "Ready", or "Failed" with the reason.
@@ -714,6 +718,179 @@ The same operations are available as `CodeRepositoryBaseImage.filter()`,
 `code_repository_type`, `python` by default, and every `OrganizationBaseImage`
 reads it. See
 [Dependencies and the deployed image](../knowledge/cli.md#dependencies-and-the-deployed-image).
+
+### The image your code runs on, on your computer
+
+```bash
+mainsequence code-repository build-docker-env
+mainsequence code-repository build-docker-env --path . --image-ref my-repository:dev
+mainsequence code-repository build-docker-env --path . --no-devcontainer
+```
+
+The platform runs a repository's code on its dependency image: the branch's
+base image with what the repository's root `requirements.txt`, otherwise its
+root `pyproject.toml`, asks for installed, and none of the repository's code.
+`build-docker-env` gets you that image, so you can try your code on it before
+you push. You need Docker, a sign-in (`mainsequence login`), and a checkout of
+a repository the platform knows, on a branch it knows.
+
+- **The platform already built the image for these requirements.** When a
+  build of the branch was made from the same dependency file as the checkout
+  has now, the command pulls that build's dependency image. Your code may have
+  changed since; only the dependency file is compared.
+- **The requirements changed, or nothing was built yet.** The command asks the
+  platform for its recipe and builds the image on your computer, on the base
+  image the branch builds on. Only the dependency file enters the build, not
+  your code. Package versions the file leaves open are resolved on the day of
+  the build, as on the platform.
+
+Both images are for `linux/amd64`, as on the platform, whatever processor your
+computer has. The image gets a local name, `<folder>-img:<commit>` unless
+`--image-ref` names another.
+
+The images are in the registry of your Organization's cloud account, and Docker
+pulls them with your own access to that cloud: nothing is pulled through Main
+Sequence. When Docker is refused, the command prints the sign-in command for
+that registry (`az acr login`, `gcloud auth configure-docker` or
+`aws ecr get-login-password`). If the sign-in is refused too, ask the
+administrator of your cloud for permission to pull from the registry.
+
+Unless `--no-devcontainer` is passed, the command writes
+`.devcontainer/devcontainer.json` with the image and with the checkout mounted
+at `/workspace`, where the platform puts the code. It sets those three keys on
+every run and keeps every other key of an existing file. In VS Code, run
+"Dev Containers: Reopen in Container". Without VS Code:
+
+```bash
+docker run --rm -it --platform linux/amd64 -v "$PWD":/workspace my-repository:dev bash
+```
+
+A repository with neither dependency file has no dependency image, and the
+command says so.
+
+### Start a Job, an API or an Agent on your computer
+
+```bash
+mainsequence code-repository run-locally daily-prices
+mainsequence code-repository run-locally prices-api --port 8080
+mainsequence code-repository run-locally prices-api --image-ref my-repository:dev
+mainsequence code-repository run-locally daily-prices --no-sign-in
+```
+
+`run-locally` starts one resource of the repository's workflow files the way
+the platform would start it, in a container of the image `build-docker-env`
+made. The argument is the resource's `key` in `.mainsequence/workflows/*.yaml`.
+You need Docker, a sign-in, that image, and a checkout of a repository the
+platform knows.
+
+The command sends each workflow file, as it is in your checkout, to the
+platform, and the platform answers how it would start the resource: the
+command, the folder, the environment variables, the port, the health path and
+the CPU and memory limits. Nothing is written a second time in the SDK, so a
+local start cannot drift from a deployed one. Nothing is created or deployed.
+The code does not have to be pushed: your checkout is mounted at `/workspace`,
+where the platform puts the code, so what runs is the code on your computer.
+
+- **A Job** runs to its end with its output in your terminal. The command ends
+  with the Job's exit code: 0 is a run that succeeds on the platform, anything
+  else a run that fails.
+- **An API or an Agent** is started, and the command asks its health path every
+  2 seconds, up to 60 times, as the platform does before it sends requests to a
+  new deployment. When the path answers, the command prints the address
+  (`http://127.0.0.1:<port>`) and shows the output until you press Ctrl+C. When
+  it does not, the command prints the end of the output and ends with 1. The
+  server is reachable from your computer only. Use `--port` when the platform's
+  port is taken on your computer; inside the container the server listens on
+  the platform's port all the same.
+
+The container runs as the image's user (10000 on every image the platform
+builds), with the declared `cpu_request` and `memory_request` as its limits, as
+on the platform.
+
+**The code is signed in as you.** The container gets the session of your
+command line, in the variables the SDK's client reads
+(`MAINSEQUENCE_ENDPOINT`, `MAINSEQUENCE_AUTH_MODE`, `MAINSEQUENCE_ACCESS_TOKEN`,
+`MAINSEQUENCE_REFRESH_TOKEN`), so what the code asks of the platform is done
+with your rights, and it renews its access token itself for as long as it
+runs. The command says so when it starts. Three things follow:
+
+- On the platform the resource has its own identity, not yours. Code that is
+  allowed something locally because you are allowed it can be refused once
+  deployed, and the other way round. A local start does not prove what the
+  deployed resource may read or change.
+- Everything in the container can use your session: your code and every
+  package the image holds. Pass `--no-sign-in` to start code you do not want
+  to act as you; what it asks of the platform is then refused.
+- Docker gets the tokens through its environment, by name, so they are on no
+  command line. `docker inspect` of the running container shows them to anyone
+  who can use Docker on your computer. The container is removed when the
+  command ends.
+
+What a local start does not have, because a deployment decides it and no file
+does: the public address, the allowed origins, the identity of the workload and
+of its callers, and the values of Secrets. On Linux without Docker Desktop, the
+mounted checkout keeps your own user as its owner, so code that writes into
+`/workspace` can be refused there while it is allowed on the platform.
+
+When the key is not found, the command lists the keys that can be started and
+the errors the platform found in the files. It needs a platform that answers
+how a resource starts; an earlier platform lists no keys.
+
+`mainsequence code-repository run-locally --list` starts nothing. It prints one
+line for each resource that can be started: its `key`, a tab, and its kind
+(`job`, `fastapi`, `harness_agent` or `static_site`). Nothing else is printed
+on the output, so an editor or another tool can read it.
+
+### Build and open a static site on your computer
+
+```bash
+mainsequence code-repository run-locally docs-site
+mainsequence code-repository run-locally docs-site --port 8080
+```
+
+The same command takes the `key` of a static site. A site is not started, it
+is built: the platform answers how it would build the site, and the command
+does that build on your computer and serves the result.
+
+1. The platform answers the builder image, the Node.js version, the folder,
+   the install command and the build command (`npm ci` and `npm run build` for
+   Vite), the environment variables, the output folder and the routing.
+2. The builder image is in the registry of your Organization's cloud account.
+   It is pulled with your own access to that cloud, once; when the pull is
+   refused, the command prints how to sign Docker in to that registry.
+3. The two commands run in a container of that image, on a copy of the files
+   of your checkout: the files Git tracks and the new ones it does not ignore,
+   as they are now, pushed or not. Nothing is written into your checkout, so
+   the packages you installed for your own computer stay as they are.
+4. The output folder is served at `http://127.0.0.1:<port>` until you press
+   Ctrl+C, in the platform's order: the file itself, then the folder's
+   `index.html`, then `<path>.html`; in `spa` routing a page request for
+   anything else gets the entry file, and in `static` routing the site's
+   `404.html`. Without `--port`, a free port is taken.
+
+A build that fails ends the command with the build's exit code, and it fails
+on the platform too. The commonest first failure is a missing
+`package-lock.json`: `npm ci` installs only from a lock file, so commit one.
+
+What to know:
+
+- **The site's workflow entry has to name its `framework`.** When it is left
+  to the platform, the framework is read from the `package.json` of a pushed
+  commit, so the platform cannot answer for code that is only on your
+  computer, and the key is not among the ones that can be started.
+- **Build variables that name an API are not set.** A `build_environment`
+  value written as `resource_release` gets that API's identifier at a
+  deployment. The command names the variables it left out. To try the site
+  against an API, give that variable a plain value while you test.
+- **The build gets no sign-in**, here as on the platform. `--no-sign-in` and
+  `--image-ref` do not apply to a site.
+- **The site is served on its own, not inside Command Center.** What it reads
+  from Command Center when it is opened there, such as who is signed in, is
+  missing. The preview shows that the site builds and that its pages and
+  files answer; it does not show the site working for a signed-in person.
+- The whole checkout is copied for the build. A site declared with
+  `source_scope: root_directory` gets only its own folder on the platform, so
+  a build that reads files outside that folder passes here and fails there.
 
 ## Agents
 

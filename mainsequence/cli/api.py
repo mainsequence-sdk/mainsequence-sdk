@@ -14,6 +14,7 @@ Any behavioral differences vs the VS Code extension should be considered bugs.
 
 from __future__ import annotations
 
+import hashlib
 import importlib
 import importlib.metadata
 import json
@@ -965,6 +966,87 @@ def get_code_repository_branch(code_repository_branch_uid: str) -> dict[str, Any
     payload = r.json()
     if not isinstance(payload, dict):
         raise ApiError("CodeRepositoryBranch fetch returned an unexpected payload.")
+    return payload
+
+
+def get_code_repository_dependency_recipe() -> str:
+    """
+    The recipe the platform builds every dependency image with, as text.
+
+    The platform keeps the recipe; it is asked for each time an image is built
+    locally and no copy is kept here. The text is checked against the SHA-256
+    the platform sends with it.
+    """
+    r = authed("GET", "/api/v1/code-repository-dependency-recipe/")
+    if not r.ok:
+        raise ApiError(f"Dependency recipe fetch failed ({r.status_code}).")
+    payload = r.json()
+    recipe = payload.get("dockerfile") if isinstance(payload, dict) else None
+    if not isinstance(recipe, str) or not recipe.strip():
+        raise ApiError("Dependency recipe fetch returned an unexpected payload.")
+    checksum = str(payload.get("checksum") or "").strip()
+    if checksum and hashlib.sha256(recipe.encode("utf-8")).hexdigest() != checksum:
+        raise ApiError("The dependency recipe does not match its checksum.")
+    return recipe
+
+
+def session_environment() -> dict[str, str]:
+    """
+    The variables that sign a program in to the platform as the current session.
+
+    They are the ones the SDK's client reads: the platform's address, the access
+    token, renewed first when it is about to expire, and the refresh token, with
+    which the program renews the access token itself. Renewing does not replace
+    the refresh token, so the command line stays signed in.
+
+    Raises:
+        NotLoggedIn: when there is no session or it cannot be renewed.
+    """
+    access, _expiry = current_access_token()
+    environment = {
+        "MAINSEQUENCE_ENDPOINT": backend_url().rstrip("/"),
+        "MAINSEQUENCE_AUTH_MODE": "jwt",
+        "MAINSEQUENCE_ACCESS_TOKEN": access,
+    }
+    refresh = (_refresh_token() or "").strip()
+    if refresh:
+        environment["MAINSEQUENCE_REFRESH_TOKEN"] = refresh
+    return environment
+
+
+def validate_code_repository_workflow(
+    code_repository_branch_uid: str,
+    *,
+    path: str,
+    content: str,
+) -> dict[str, Any]:
+    """
+    Ask the platform to validate one workflow file of a branch, as it is on this computer.
+
+    Nothing is created or deployed. The answer's `starts` says how the platform
+    would start each Job, API and Agent of a valid file.
+    """
+    normalized_uid = str(code_repository_branch_uid).strip()
+    if not normalized_uid:
+        raise ApiError("CodeRepositoryBranch UID is required.")
+    r = authed(
+        "POST",
+        f"/api/v1/code-repository-branches/{normalized_uid}/validate-workflow/",
+        {"path": path, "content": content},
+    )
+    if not r.ok:
+        detail = ""
+        try:
+            body = r.json()
+            detail = str(body.get("detail") or "") if isinstance(body, dict) else ""
+        except ValueError:
+            pass
+        raise ApiError(
+            f"Workflow validation failed ({r.status_code})" + (f": {detail}" if detail else ".")
+        )
+    payload = r.json()
+    if not isinstance(payload, dict):
+        raise ApiError("Workflow validation returned an unexpected payload.")
     return payload
 
 
@@ -2171,12 +2253,19 @@ def list_platform_base_images(
     """
     List the base images Main Sequence publishes, of every repository type, via SDK client model.
 
+    The platform lists the images of one repository type per request, and of
+    Python repositories when none is named. `code_repository_type="all"` asks
+    for every type in one list, so no list of types is kept here.
+
     Single source of truth:
       - delegates the request and payload parsing to `CodeRepositoryBaseImage.filter()`
     """
     images = _run_base_image_operation(
         "CodeRepositoryBaseImage",
-        lambda ClientBaseImage: ClientBaseImage.filter(timeout=timeout),
+        lambda ClientBaseImage: ClientBaseImage.filter(
+            timeout=timeout,
+            code_repository_type="all",
+        ),
     )
     return [_sdk_object_to_dict(image) for image in list(images or [])]
 

@@ -4,6 +4,101 @@ All notable changes to this project should be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows versioned releases.
 
+## [9.0.59] - 2026-12-30
+
+**`mainsequence base-images list` shows every base image.** The "Main Sequence" group listed the
+base image of Python repositories only. It now lists the base images of every repository type,
+each with its type, as `base-images update` copies all of them
+([#303](https://github.com/mainsequence-sdk/mainsequence-sdk/issues/303)):
+
+- `CodeRepositoryBaseImage.filter(code_repository_type="all")` lists the images of every
+  repository type. Without `code_repository_type` the list is still the Python images.
+
+It needs a platform that accepts `all` as a repository type on the base image list. An earlier
+platform refuses the request with the values it accepts, and the command prints that reason.
+
+**The SDK says where each image is.** The images your code runs on are in the registry of your
+Organization's own cloud account. Their addresses are now read, so you can pull an image with
+your own access to that cloud and run it on your computer:
+
+- `mainsequence base-images list` prints, under the "Main Sequence" table, each base image your
+  cloud account holds a copy of with the address of that copy, on a line of its own.
+  `CodeRepositoryBaseImage.tenancy_image_uri` is the same address, `None` while the cloud
+  account holds no copy.
+- `CodeRepositoryImage.image_uri` is a built image's address, and
+  `CodeRepositoryImage.dependency_image_uri` is the address of the image it was assembled on: the
+  base image with the repository's requirements installed and none of its code.
+  `mainsequence code-repository images list --json` carries both.
+
+A platform that does not send the addresses yet leaves the three fields as `None`, and
+`base-images list` prints no addresses.
+
+**`mainsequence code-repository build-docker-env` gets the image the platform runs your code
+on.** It built an image from a `Dockerfile` in the repository and mounted the checkout at
+`/app`. The platform does not build from a repository's `Dockerfile`: it installs the
+repository's requirements on the branch's base image and runs the code from `/workspace`. The
+command now gives you that image:
+
+- When the platform already built it for the same `requirements.txt`, otherwise
+  `pyproject.toml`, as the checkout has now, the command pulls that image from the registry of
+  your Organization's cloud account.
+- Otherwise it asks the platform for its recipe and builds the image on your computer, on the
+  base image the branch builds on. Only the dependency file enters the build.
+- The image is for `linux/amd64`. When Docker is refused by the registry, the command prints
+  the sign-in command for it.
+- `.devcontainer/devcontainer.json` mounts the checkout at `/workspace`. The command sets the
+  image, the folder and the mount on every run, and keeps every other key of an existing file.
+
+**Changed behaviour.** A repository's own `Dockerfile` is no longer read, and an existing
+devcontainer file that mounted the checkout at `/app` is moved to `/workspace`. The command
+needs a sign-in, a checkout on a branch the platform knows, and a platform that returns the
+recipe; an earlier platform answers the recipe request with 404, and the command prints that.
+
+**`mainsequence code-repository run-locally <KEY>` starts a Job, an API or an Agent on your
+computer the way the platform would.** `KEY` is the resource's `key` in
+`.mainsequence/workflows/*.yaml`. The platform reads the workflow file of your checkout and
+answers how it would start the resource; the command starts that in a container of the image
+`build-docker-env` made, with your checkout at `/workspace`:
+
+- The command, the folder, the environment variables, the port, the health path and the CPU and
+  memory limits are the platform's own answer. The code does not have to be pushed.
+- A Job runs to its end and the command ends with its exit code, which is what decides a run on
+  the platform.
+- An API or an Agent is started and its health path is asked every 2 seconds, up to 60 times, as
+  the platform does. When it answers, the address is printed and the output is shown until
+  Ctrl+C; when it does not, the end of the output is printed and the command ends with 1.
+- `--port` publishes an API or an Agent on another port of your computer when the platform's is
+  taken. `--image-ref` names another image.
+- The code is signed in to the platform as you: the container gets the session of your command
+  line in the variables the SDK's client reads, and the command says so. On the platform the
+  resource has its own identity, so what it is allowed there can differ. `--no-sign-in` starts
+  the code without your session. The tokens are passed to Docker by name, never on a command
+  line.
+
+Nothing is created or deployed. A local start has no public address, no workload identity and
+no Secret values. The command needs a
+platform that answers how a resource starts (`starts` on workflow validation); with an earlier
+platform it finds no key to start.
+
+**`run-locally <KEY>` also builds and serves a static site.** With the `key` of a static site,
+the platform answers how it would build the site (`builds` on workflow validation), and the
+command does that build on your computer and serves the result:
+
+- The install command and the build command run in the builder image of your Organization's
+  cloud, pulled with your own access to that cloud, with the platform's environment variables.
+- The build runs on a copy of the checkout's files (the ones Git tracks and the new ones it
+  does not ignore, as they are now). Nothing is written into the checkout.
+- The output folder is served at `http://127.0.0.1:<port>` until Ctrl+C, in the platform's
+  order, with the site's `spa` or `static` routing. `--port` chooses the port.
+- A failed build ends the command with the build's exit code.
+- The site's workflow entry has to name its `framework`. Build variables that name an API are
+  not set, and the command names them. The build gets no sign-in. The site is served on its
+  own, not inside Command Center.
+
+**`run-locally --list` prints the keys that can be started.** One line per resource, its `key`,
+a tab and its kind (`job`, `fastapi`, `harness_agent`, `static_site`), and nothing else on the
+output, so an editor or another tool can offer them. It starts nothing.
+
 ## [9.0.58] - 2026-12-30
 
 **Streaming release requests.** `ResourceRelease.request()` and `arequest()`
