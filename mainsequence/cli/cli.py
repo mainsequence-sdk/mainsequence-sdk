@@ -36,6 +36,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 from enum import Enum as PyEnum
@@ -174,9 +175,12 @@ from .browser_auth import (
 )
 from .code_repository_status import detect_current_code_repository
 from .docker_utils import (
+    SiteOutputMissing,
     build_dependency_image,
+    build_site_locally,
     compute_docker_image_ref,
     container_output,
+    declared_build_variables,
     dependency_input,
     find_built_dependency_image,
     follow_container,
@@ -186,6 +190,7 @@ from .docker_utils import (
     pull_image,
     registry_sign_in_command,
     run_job_locally,
+    site_output_directory,
     start_server_locally,
     stop_container,
     tag_image,
@@ -208,6 +213,7 @@ from .pydantic_cli import (
     pydantic_option,
 )
 from .sdk_utils import fetch_latest_sdk_version, normalize_version, read_local_sdk_version
+from .site_preview import make_site_server, serve_site
 from .ssh_utils import (
     ensure_key_for_repo,
     git_ssh_environment,
@@ -8405,10 +8411,103 @@ def _report_registry_refusal(image_uri: str, *, failed: bool = True) -> None:
     )
 
 
+def _run_site_locally(
+    code_repository_dir: pathlib.Path,
+    key: str,
+    build: dict,
+    *,
+    workflow_text: str,
+    local_port: int | None,
+) -> None:
+    """Build a static site with the platform's answer and serve its output folder."""
+    commands = [
+        str(command)
+        for command in (build.get("install_command"), build.get("build_command"))
+        if command
+    ]
+    left_out = sorted(
+        set(declared_build_variables(workflow_text, key)) - set(build.get("env") or {})
+    )
+    with tempfile.TemporaryDirectory(prefix="mainsequence-site-") as built:
+        if commands:
+            image = str(build.get("builder_image_uri") or "").strip()
+            if not image:
+                error(
+                    "Your cloud's registry holds no builder image for Node "
+                    f"{build.get('node_version')} yet, so the site cannot be built here."
+                )
+                raise typer.Exit(1)
+            info(f"Building the site {key} as the platform would:")
+            for command in commands:
+                typer.echo(f"  {command}")
+            where = str(build.get("root_directory") or "").strip("/") or "the repository's root"
+            info(
+                f"On Node {build.get('node_version')}, in {where}, on a copy of your files: "
+                "nothing is written into your checkout."
+            )
+            if left_out:
+                warn(
+                    "Not set here, because they name an API and get its identifier at a "
+                    "deployment: " + ", ".join(left_out)
+                )
+            if not image_exists(image):
+                info("Pulling the builder image from the registry of your cloud:")
+                typer.echo(f"  {image}")
+                if pull_image(image) != 0:
+                    _report_registry_refusal(image)
+                    raise typer.Exit(1)
+            output = pathlib.Path(built)
+            try:
+                rc = build_site_locally(code_repository_dir, build, output)
+            except SiteOutputMissing as e:
+                error(
+                    f"The build left no folder {build.get('output_directory')}. "
+                    "On the platform this deployment fails."
+                )
+                raise typer.Exit(1) from e
+            except RuntimeError as e:
+                error(str(e))
+                raise typer.Exit(1) from e
+            if rc != 0:
+                error(
+                    f"The build ended with exit code {rc}. On the platform this deployment fails."
+                )
+                raise typer.Exit(rc)
+        else:
+            output = site_output_directory(code_repository_dir, build)
+            if not output.is_dir():
+                error(
+                    f"There is no folder {build.get('output_directory')} to serve. "
+                    "On the platform this deployment fails."
+                )
+                raise typer.Exit(1)
+        try:
+            server = make_site_server(
+                output,
+                routing_mode=build.get("routing_mode"),
+                spa_entry_file=build.get("spa_entry_file"),
+                port=local_port,
+            )
+        except OSError as e:
+            error(f"The site could not be served: {e}")
+            info("Choose another port with --port.")
+            raise typer.Exit(1) from e
+        success(
+            f"The site is built. It answers at http://127.0.0.1:{server.server_address[1]}. "
+            "Press Ctrl+C to stop it."
+        )
+        info(
+            "It is served on its own, not inside Command Center, so what it reads from "
+            "Command Center is missing here."
+        )
+        serve_site(server)
+
+
 @code_repository.command("run-locally")
 def code_repository_run_locally(
     key: str = typer.Argument(
-        ..., help="The `key` of a Job, API or Agent in a workflow file of the repository"
+        ...,
+        help="The `key` of a Job, API, Agent or static site in a workflow file of the repository",
     ),
     path: str | None = typer.Option(None, "--path", help="CodeRepository directory"),
     image_ref: str | None = typer.Option(
@@ -8419,7 +8518,10 @@ def code_repository_run_locally(
     local_port: int | None = typer.Option(
         None,
         "--port",
-        help="The port of this computer an API or an Agent answers on (default: the platform's)",
+        help=(
+            "The port of this computer an API, an Agent or a site answers on "
+            "(default: the platform's; for a site, a free one)"
+        ),
     ),
     no_sign_in: bool = typer.Option(
         False,
@@ -8429,7 +8531,8 @@ def code_repository_run_locally(
 ):
     """
     Start one Job, API or Agent of the repository on this computer, the way the
-    platform would start it.
+    platform would start it, or build and serve one static site the way the
+    platform would build it.
 
     The platform reads the workflow file as it is in the checkout and answers how
     it would start the resource: its command, folder, environment, port and limits.
@@ -8441,6 +8544,12 @@ def code_repository_run_locally(
     - An API or an Agent is started and its health path is asked, as the platform
       does before it sends requests to a new deployment. When it answers, the
       address is printed and the output is shown until you press Ctrl+C.
+
+    - A static site is built with the platform's install and build commands, in
+      the builder image of your cloud, pulled with your own access to it. Its
+      output folder is then served on this computer until you press Ctrl+C. The
+      site's workflow entry has to name its `framework`. The build gets no
+      sign-in, as on the platform.
 
     The code is signed in to the platform as you: the container gets the session
     of this command line, so what the code asks of the platform is done with your
@@ -8489,6 +8598,8 @@ def code_repository_run_locally(
             code_repository_dir=code_repository_dir,
         )
         start = None
+        build = None
+        build_file_text = ""
         declared: list[str] = []
         not_valid: list[tuple[str, list[dict]]] = []
         for file_path in files:
@@ -8506,14 +8617,29 @@ def code_repository_run_locally(
                 declared.append(str(candidate.get("key")))
                 if start is None and candidate.get("key") == key:
                     start = candidate
-            if start is not None:
+            for candidate in answer.get("builds") or []:
+                declared.append(str(candidate.get("key")))
+                if build is None and candidate.get("key") == key:
+                    build = candidate
+                    build_file_text = file_path.read_text(encoding="utf-8")
+            if start is not None or build is not None:
                 break
     except ApiError as e:
         error(str(e))
         raise typer.Exit(1) from e
 
+    if start is None and build is not None:
+        _run_site_locally(
+            code_repository_dir,
+            key,
+            build,
+            workflow_text=build_file_text,
+            local_port=local_port,
+        )
+        return
+
     if start is None:
-        error(f"No Job, API or Agent that can be started has the key {key}.")
+        error(f"No Job, API, Agent or site that can be started has the key {key}.")
         if declared:
             info("The keys that can be started: " + ", ".join(declared))
         for relative, issues in not_valid:

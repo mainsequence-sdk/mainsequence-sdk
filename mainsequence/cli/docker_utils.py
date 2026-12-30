@@ -434,3 +434,167 @@ def container_output(name: str, *, lines: int = 40) -> str:
 
 def stop_container(name: str) -> None:
     subprocess.run(["docker", "rm", "-f", name], capture_output=True)
+
+
+class SiteOutputMissing(RuntimeError):
+    """The build ended well and left no output folder."""
+
+
+def checkout_files(code_repository_dir: pathlib.Path) -> list[str]:
+    """
+    The files of the checkout a build gets, as they are now: the tracked ones and
+    the new ones Git does not ignore. `node_modules` and an earlier output folder
+    are left out by the repository's own `.gitignore`.
+    """
+    p = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(code_repository_dir),
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+        ],
+        capture_output=True,
+    )
+    if p.returncode != 0:
+        raise RuntimeError("The files of the checkout could not be listed with Git.")
+    names = [name for name in p.stdout.decode("utf-8", "surrogateescape").split("\0") if name]
+    return [
+        name
+        for name in dict.fromkeys(names)
+        if (code_repository_dir / name).is_file() or (code_repository_dir / name).is_symlink()
+    ]
+
+
+def write_source_archive(code_repository_dir: pathlib.Path, target: Any) -> int:
+    """
+    Write a tar of the checkout's files, placed under the folder the build runs in.
+
+    Every folder and file is writable by anyone: the build runs as the image's own
+    user, which is not the owner of what Docker copies in, and it has to write its
+    packages and its output next to the code. The number of files is returned.
+    """
+    import tarfile
+
+    top = WORKSPACE_DIR.strip("/")
+    names = checkout_files(code_repository_dir)
+    folders = {top}
+    for name in names:
+        parent = pathlib.PurePosixPath(name).parent
+        while str(parent) != ".":
+            folders.add(f"{top}/{parent.as_posix()}")
+            parent = parent.parent
+    with tarfile.open(fileobj=target, mode="w") as archive:
+        for folder in sorted(folders):
+            member = tarfile.TarInfo(folder)
+            member.type = tarfile.DIRTYPE
+            member.mode = 0o777
+            archive.addfile(member)
+        for name in names:
+            path = code_repository_dir / name
+            member = archive.gettarinfo(str(path), arcname=f"{top}/{name}")
+            member.uid = member.gid = 0
+            member.uname = member.gname = ""
+            if member.isreg():
+                member.mode |= 0o666
+                with path.open("rb") as content:
+                    archive.addfile(member, content)
+            else:
+                archive.addfile(member)
+    return len(names)
+
+
+def site_build_folder(build: Mapping[str, Any]) -> str:
+    """The folder, inside the container, the site's commands run in."""
+    root = str(build.get("root_directory") or "").strip("/")
+    return f"{WORKSPACE_DIR}/{root}" if root else WORKSPACE_DIR
+
+
+def site_create_command(build: Mapping[str, Any]) -> list[str]:
+    """
+    The `docker create` of the container that builds a static site as the
+    platform would: its install command and its build command in one shell, in
+    the builder image, with the environment the platform gives every build.
+    """
+    script = "\n".join(
+        str(command)
+        for command in (build.get("install_command"), build.get("build_command"))
+        if command
+    )
+    cmd = ["docker", "create", "--platform", IMAGE_PLATFORM, "-w", site_build_folder(build)]
+    for key, value in (build.get("env") or {}).items():
+        cmd += ["-e", f"{key}={value}"]
+    return [*cmd, "--entrypoint", "/bin/sh", str(build["builder_image_uri"]), "-ceu", script]
+
+
+def build_site_locally(
+    code_repository_dir: pathlib.Path,
+    build: Mapping[str, Any],
+    output_directory: pathlib.Path,
+) -> int:
+    """
+    Build a static site in a container, on a copy of the checkout's files, and
+    copy its output folder to `output_directory`. The build's exit code.
+
+    The build does not run in the checkout: the platform builds a copy too, and
+    a build in the checkout would replace the packages the person installed for
+    their own computer with the ones of the platform's processor type.
+
+    Raises `SiteOutputMissing` when the build ended well and left no output
+    folder, and `RuntimeError` with Docker's words when Docker itself refused.
+    """
+    created = subprocess.run(site_create_command(build), capture_output=True, text=True)
+    if created.returncode != 0:
+        raise RuntimeError(created.stderr.strip() or "Docker could not create the container.")
+    container = created.stdout.strip()
+    try:
+        with tempfile.TemporaryFile() as archive:
+            write_source_archive(code_repository_dir, archive)
+            archive.seek(0)
+            copied = subprocess.run(
+                ["docker", "cp", "-", f"{container}:/"],
+                stdin=archive,
+                capture_output=True,
+                text=True,
+            )
+        if copied.returncode != 0:
+            raise RuntimeError(copied.stderr.strip() or "Docker could not copy the files in.")
+        rc = subprocess.run(["docker", "start", "-a", container]).returncode
+        if rc != 0:
+            return rc
+        output = f"{site_build_folder(build)}/{build.get('output_directory') or ''}"
+        taken = subprocess.run(
+            ["docker", "cp", f"{container}:{output}/.", str(output_directory)],
+            capture_output=True,
+            text=True,
+        )
+        if taken.returncode != 0:
+            raise SiteOutputMissing(taken.stderr.strip())
+        return 0
+    finally:
+        subprocess.run(["docker", "rm", "-f", container], capture_output=True)
+
+
+def site_output_directory(code_repository_dir: pathlib.Path, build: Mapping[str, Any]) -> pathlib.Path:
+    """The folder of the checkout that is served for a site that runs no command."""
+    root = str(build.get("root_directory") or "").strip("/")
+    return code_repository_dir / root / str(build.get("output_directory") or "")
+
+def declared_build_variables(workflow_text: str, key: str) -> list[str]:
+    """The names of the build variables a workflow file declares for a site."""
+    import yaml
+
+    try:
+        document = yaml.safe_load(workflow_text)
+    except yaml.YAMLError:
+        return []
+    resources = document.get("resources") if isinstance(document, dict) else None
+    for resource in resources if isinstance(resources, list) else []:
+        if isinstance(resource, dict) and resource.get("key") == key:
+            spec = resource.get("spec")
+            declared = spec.get("build_environment") if isinstance(spec, dict) else None
+            return [str(name) for name in declared] if isinstance(declared, dict) else []
+    return []

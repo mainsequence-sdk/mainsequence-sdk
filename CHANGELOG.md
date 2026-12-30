@@ -80,6 +80,21 @@ no Secret values. The command needs a
 platform that answers how a resource starts (`starts` on workflow validation); with an earlier
 platform it finds no key to start.
 
+**`run-locally <KEY>` also builds and serves a static site.** With the `key` of a static site,
+the platform answers how it would build the site (`builds` on workflow validation), and the
+command does that build on your computer and serves the result:
+
+- The install command and the build command run in the builder image of your Organization's
+  cloud, pulled with your own access to that cloud, with the platform's environment variables.
+- The build runs on a copy of the checkout's files (the ones Git tracks and the new ones it
+  does not ignore, as they are now). Nothing is written into the checkout.
+- The output folder is served at `http://127.0.0.1:<port>` until Ctrl+C, in the platform's
+  order, with the site's `spa` or `static` routing. `--port` chooses the port.
+- A failed build ends the command with the build's exit code.
+- The site's workflow entry has to name its `framework`. Build variables that name an API are
+  not set, and the command names them. The build gets no sign-in. The site is served on its
+  own, not inside Command Center.
+
 ## [9.0.57] - 2026-12-29
 
 **Recorded inference with a PDF.** On a `user` message of `InferenceClient.complete()`, the

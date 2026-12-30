@@ -309,7 +309,7 @@ def test_an_unknown_key_names_the_keys_that_can_be_started(
     result = _run(cli_mod, runner, target, "nothing")
 
     assert result.exit_code == 1
-    assert "No Job, API or Agent that can be started has the key nothing." in result.output
+    assert "No Job, API, Agent or site that can be started has the key nothing." in result.output
     assert "daily-prices, prices-api" in result.output
     assert local_run["docker"] == []
 
@@ -335,7 +335,9 @@ def test_a_file_that_is_not_valid_shows_the_platforms_errors(
     result = _run(cli_mod, runner, target, "daily-prices")
 
     assert result.exit_code == 1
-    assert "No Job, API or Agent that can be started has the key daily-prices." in result.output
+    assert (
+        "No Job, API, Agent or site that can be started has the key daily-prices." in result.output
+    )
     assert "The platform found errors in .mainsequence/workflows/jobs.yaml" in result.output
     assert "resources[0].spec.cpu_request: cpu_request is required." in result.output
     assert local_run["docker"] == []

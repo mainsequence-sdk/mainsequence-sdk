@@ -132,6 +132,11 @@ mainsequence code-repository run-locally <KEY> --path .
 # workflow file in the checkout; a Job is judged by its exit code, an API or an Agent by
 # its health path (--port when the platform's port is taken on this computer); the code is
 # signed in as you, not as the resource's own identity (--no-sign-in to start it without)
+# with the key of a static site that names its framework: the platform answers the builder
+# image, the install and build commands, the environment, the output folder and the routing;
+# the site is built in that image on a copy of the checkout's files (nothing is written into
+# the checkout) and served at http://127.0.0.1:<port> until Ctrl+C; build variables that name
+# an API are not set; the site is served on its own, not inside Command Center
 
 # Current code repository status
 mainsequence code-repository current --debug --json

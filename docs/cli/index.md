@@ -836,6 +836,57 @@ When the key is not found, the command lists the keys that can be started and
 the errors the platform found in the files. It needs a platform that answers
 how a resource starts; an earlier platform lists no keys.
 
+### Build and open a static site on your computer
+
+```bash
+mainsequence code-repository run-locally docs-site
+mainsequence code-repository run-locally docs-site --port 8080
+```
+
+The same command takes the `key` of a static site. A site is not started, it
+is built: the platform answers how it would build the site, and the command
+does that build on your computer and serves the result.
+
+1. The platform answers the builder image, the Node.js version, the folder,
+   the install command and the build command (`npm ci` and `npm run build` for
+   Vite), the environment variables, the output folder and the routing.
+2. The builder image is in the registry of your Organization's cloud account.
+   It is pulled with your own access to that cloud, once; when the pull is
+   refused, the command prints how to sign Docker in to that registry.
+3. The two commands run in a container of that image, on a copy of the files
+   of your checkout: the files Git tracks and the new ones it does not ignore,
+   as they are now, pushed or not. Nothing is written into your checkout, so
+   the packages you installed for your own computer stay as they are.
+4. The output folder is served at `http://127.0.0.1:<port>` until you press
+   Ctrl+C, in the platform's order: the file itself, then the folder's
+   `index.html`, then `<path>.html`; in `spa` routing a page request for
+   anything else gets the entry file, and in `static` routing the site's
+   `404.html`. Without `--port`, a free port is taken.
+
+A build that fails ends the command with the build's exit code, and it fails
+on the platform too. The commonest first failure is a missing
+`package-lock.json`: `npm ci` installs only from a lock file, so commit one.
+
+What to know:
+
+- **The site's workflow entry has to name its `framework`.** When it is left
+  to the platform, the framework is read from the `package.json` of a pushed
+  commit, so the platform cannot answer for code that is only on your
+  computer, and the key is not among the ones that can be started.
+- **Build variables that name an API are not set.** A `build_environment`
+  value written as `resource_release` gets that API's identifier at a
+  deployment. The command names the variables it left out. To try the site
+  against an API, give that variable a plain value while you test.
+- **The build gets no sign-in**, here as on the platform. `--no-sign-in` and
+  `--image-ref` do not apply to a site.
+- **The site is served on its own, not inside Command Center.** What it reads
+  from Command Center when it is opened there, such as who is signed in, is
+  missing. The preview shows that the site builds and that its pages and
+  files answer; it does not show the site working for a signed-in person.
+- The whole checkout is copied for the build. A site declared with
+  `source_scope: root_directory` gets only its own folder on the platform, so
+  a build that reads files outside that folder passes here and fails there.
+
 ## Agents
 
 ```bash
