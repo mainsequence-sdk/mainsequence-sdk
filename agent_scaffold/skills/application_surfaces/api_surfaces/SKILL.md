@@ -129,8 +129,10 @@ The same installation handles both HTTP execution modes:
   back to UID headers or the process's credentials.
 
 Route code must not select the mode, parse authentication headers, or implement
-another caller resolver. The launcher checks the application's installation
-declaration before serving; it does not install the middleware itself.
+another caller resolver. The application must make this call itself: do not
+rely on the platform to add it. Without it, an application has no caller
+verification, deployment health answer, platform CORS headers, WebSocket
+origin check, or request log.
 
 The identity contains canonical `uid` and optional `username`; signed HTTP
 proofs contain no username. `request.state.user` and `request.state.user_uid`
