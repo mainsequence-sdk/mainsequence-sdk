@@ -2171,12 +2171,19 @@ def list_platform_base_images(
     """
     List the base images Main Sequence publishes, of every repository type, via SDK client model.
 
+    The platform lists the images of one repository type per request, and of
+    Python repositories when none is named. `code_repository_type="all"` asks
+    for every type in one list, so no list of types is kept here.
+
     Single source of truth:
       - delegates the request and payload parsing to `CodeRepositoryBaseImage.filter()`
     """
     images = _run_base_image_operation(
         "CodeRepositoryBaseImage",
-        lambda ClientBaseImage: ClientBaseImage.filter(timeout=timeout),
+        lambda ClientBaseImage: ClientBaseImage.filter(
+            timeout=timeout,
+            code_repository_type="all",
+        ),
     )
     return [_sdk_object_to_dict(image) for image in list(images or [])]
 

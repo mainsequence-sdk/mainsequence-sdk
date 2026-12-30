@@ -809,6 +809,26 @@ def test_a_refused_request_keeps_the_platform_reason_alone(cli_mod, monkeypatch,
     assert str(raised.value) == reason
 
 
+def test_the_list_helper_asks_for_the_images_of_every_repository_type(cli_mod, monkeypatch):
+    api_mod = importlib.import_module("mainsequence.cli.api")
+    asked = []
+
+    class _ClientBaseImage:
+        @classmethod
+        def filter(cls, **kwargs):
+            asked.append(kwargs)
+            return []
+
+    def _run_sdk_model_operation(*, module_name, class_name, operation):
+        assert class_name == "CodeRepositoryBaseImage"
+        return operation(_ClientBaseImage)
+
+    monkeypatch.setattr(api_mod, "_run_sdk_model_operation", _run_sdk_model_operation)
+
+    assert api_mod.list_platform_base_images(timeout=7) == []
+    assert asked == [{"timeout": 7, "code_repository_type": "all"}]
+
+
 def test_the_register_helper_passes_the_type_to_the_sdk_client(cli_mod, monkeypatch):
     api_mod = importlib.import_module("mainsequence.cli.api")
     created = []
@@ -1054,9 +1074,13 @@ def test_list_reads_both_routes_through_the_sdk_client(cli_mod, runner, backend)
     result = runner.invoke(cli_mod.app, ["base-images", "list", "--json"])
 
     assert result.exit_code == 0, result.output
-    # No `code_repository_type` filter: the images of every repository type are listed.
+    # `all` asks for the images of every repository type; without it the list is Python's.
     assert sent == [
-        ("GET", f"{API_ROOT}/code-repository-base-images/", {}),
+        (
+            "GET",
+            f"{API_ROOT}/code-repository-base-images/",
+            {"params": {"code_repository_type": "all"}},
+        ),
         ("GET", f"{API_ROOT}/organization-base-images/", {}),
         ("GET", second_page, {}),
     ]

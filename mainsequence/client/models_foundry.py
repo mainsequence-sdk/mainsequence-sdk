@@ -43,8 +43,10 @@ class GitHubOrganization(BasePydanticModel, BaseObjectOrm):
 class CodeRepositoryBaseImage(BasePydanticModel, BaseObjectOrm):
     """A base image Main Sequence publishes for code repositories to build on.
 
-    `filter()` lists the published images; `code_repository_type` limits the
-    list to one repository type. The update fields say how the copy in the
+    `filter()` lists the published images of one repository type:
+    `code_repository_type` names it, and Python repositories are meant when it
+    is left out. `code_repository_type="all"` lists the images of every type.
+    The update fields say how the copy in the
     Organization's cloud account compares with the newest published version;
     `CloudTenancy.update_images()` copies the newest versions there. A base
     image nested in another object, such as a branch's `default_base_image`,

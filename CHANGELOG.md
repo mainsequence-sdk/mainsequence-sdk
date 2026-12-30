@@ -4,6 +4,19 @@ All notable changes to this project should be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows versioned releases.
 
+## [9.0.58] - Unreleased
+
+**`mainsequence base-images list` shows every base image.** The "Main Sequence" group listed the
+base image of Python repositories only. It now lists the base images of every repository type,
+each with its type, as `base-images update` copies all of them
+([#303](https://github.com/mainsequence-sdk/mainsequence-sdk/issues/303)):
+
+- `CodeRepositoryBaseImage.filter(code_repository_type="all")` lists the images of every
+  repository type. Without `code_repository_type` the list is still the Python images.
+
+It needs a platform that accepts `all` as a repository type on the base image list. An earlier
+platform refuses the request with the values it accepts, and the command prints that reason.
+
 ## [9.0.57] - 2026-12-29
 
 **Recorded inference with a PDF.** On a `user` message of `InferenceClient.complete()`, the
