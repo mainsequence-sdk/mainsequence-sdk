@@ -4,12 +4,12 @@ import contextvars
 import math
 import threading
 import time
-from contextlib import contextmanager, suppress
+from contextlib import ExitStack, contextmanager, suppress
 from contextvars import ContextVar
 
 import requests
 from requests.adapters import HTTPAdapter
-from urllib3.exceptions import InvalidHeader
+from urllib3.exceptions import InvalidHeader, ReadTimeoutError
 from urllib3.util import Retry, Timeout
 
 DEFAULT_ALLOWED_METHODS = frozenset({"HEAD", "GET", "OPTIONS"})
@@ -88,7 +88,101 @@ def budget_remaining_seconds():
     return None if budget is None else budget.remaining
 
 
-def request_within_budget(method, url, *, timeout, dependency=None, **kwargs):
+class _BudgetedStream:
+    """Keep the original deadline and dependency event alive after headers."""
+
+    def __init__(self, raw, budget, events, timeout_error):
+        self._raw = raw
+        self._budget = budget
+        self._events = events
+        self._timeout_error = timeout_error
+        self._lock = threading.Lock()
+        self._expired = False
+        self._timer = threading.Timer(max(0, budget.remaining), self._expire)
+        self._timer.daemon = True
+        self._timer.start()
+
+    def __getattr__(self, name):
+        return getattr(self._raw, name)
+
+    def _finish(self, error=None, *, expired=False):
+        with self._lock:
+            if self._events is None:
+                return
+            events, self._events = self._events, None
+            self._expired = expired
+            self._timer.cancel()
+            if expired:
+                # Interrupt a blocked read, including one that receives a trickle.
+                with suppress(OSError, RuntimeError, ValueError, AttributeError):
+                    self._raw.shutdown()
+            events.__exit__(type(error) if error is not None else None, error, None)
+        if error is not None:
+            self._raw.close()
+
+    def _expire(self):
+        self._finish(self._timeout_error(), expired=True)
+
+    def _check(self):
+        if self._budget.remaining <= 0:
+            self._expire()
+        if self._expired:
+            raise self._timeout_error()
+
+    @contextmanager
+    def _reading(self):
+        self._check()
+        try:
+            yield
+        except Exception as exc:
+            if isinstance(exc, ReadTimeoutError):
+                self._expire()
+            self._check()
+            self._finish(exc)
+            raise
+        self._check()
+
+    def read(self, *args, **kwargs):
+        with self._reading():
+            data = self._raw.read(*args, **kwargs)
+        if self._raw.closed:
+            self._finish()
+        return data
+
+    def readinto(self, buffer):
+        data = self.read(len(buffer))
+        buffer[: len(data)] = data
+        return len(data)
+
+    def _iterate(self, chunks):
+        with self._reading():
+            for chunk in chunks:
+                self._check()
+                yield chunk
+                self._check()
+        self._finish()
+
+    def stream(self, *args, **kwargs):
+        return self._iterate(self._raw.stream(*args, **kwargs))
+
+    def read_chunked(self, *args, **kwargs):
+        return self._iterate(self._raw.read_chunked(*args, **kwargs))
+
+    def close(self):
+        self._finish()
+        self._raw.close()
+
+
+def request_within_budget(
+    method,
+    url,
+    *,
+    timeout,
+    dependency=None,
+    stream=False,
+    stream_timeout=requests.Timeout,
+    **kwargs,
+):
     """Send one request, never retried, whose whole exchange ends by one deadline.
 
     ``timeout`` has the shared transport's meaning: a number is one total budget
@@ -111,70 +205,70 @@ def request_within_budget(method, url, *, timeout, dependency=None, **kwargs):
     ADR 0042). Without it the address is not the platform's and the request
     carries neither.
     """
-    if dependency is None:
-        return _send_within_budget(method, url, timeout=timeout, **kwargs)
-    kwargs["headers"] = {**dependency.headers(), **(kwargs.get("headers") or {})}
-    with dependency:
-        response = _send_within_budget(method, url, timeout=timeout, **kwargs)
-        dependency.status_code = response.status_code
+    with request_budget(timeout) as budget, ExitStack() as events:
+        if dependency is not None:
+            kwargs["headers"] = {**dependency.headers(), **(kwargs.get("headers") or {})}
+            events.enter_context(dependency)
+        response = _send_within_budget(method, url, budget=budget, stream=stream, **kwargs)
+        if dependency is not None:
+            dependency.status_code = response.status_code
+        if stream and response.raw is not None:
+            response.raw = _BudgetedStream(response.raw, budget, events.pop_all(), stream_timeout)
         return response
 
 
-def _send_within_budget(method, url, *, timeout, **kwargs):
-    with request_budget(timeout) as budget:
-        attempt_timeout = budget.timeout()
-        lock = threading.Lock()
-        finished = threading.Event()
-        state = {"abandoned": False, "response": None, "outcome": None}
+def _send_within_budget(method, url, *, budget, stream, **kwargs):
+    attempt_timeout = budget.timeout()
+    lock = threading.Lock()
+    finished = threading.Event()
+    state = {"abandoned": False, "response": None, "outcome": None}
 
-        def exchange():
-            response = None
-            try:
-                with requests.Session() as session:
-                    response = session.request(
-                        method, url, timeout=attempt_timeout, stream=True, **kwargs
-                    )
-                    with lock:
-                        state["response"] = response
-                        abandoned = state["abandoned"]
-                    if not abandoned:
-                        # Read the body here, so the caller's deadline bounds it too.
-                        _ = response.content
-                outcome = response
-            except BaseException as exc:  # handed to the waiting caller
-                outcome = exc
-            with lock:
-                state["outcome"] = outcome
-                abandoned = state["abandoned"]
-            if abandoned and response is not None:
-                response.close()
-            finished.set()
-
-        threading.Thread(
-            target=contextvars.copy_context().run,
-            args=(exchange,),
-            name="mainsequence-request-within-budget",
-            daemon=True,
-        ).start()
+    def exchange():
+        response = None
         try:
-            finished.wait(budget.remaining)
-        finally:
-            with lock:
-                outcome = state["outcome"]
-                if outcome is None:
-                    state["abandoned"] = True
-                started = state["response"]
-            if outcome is None and started is not None:
-                # Wakes a read that is still waiting for bytes.
-                with suppress(OSError, RuntimeError, ValueError):
-                    started.raw.shutdown()
-        if outcome is None:
-            raise requests.Timeout(
-                "The SDK request did not finish within its total timeout budget."
-            )
-        if isinstance(outcome, BaseException):
-            raise outcome
-        return outcome
+            with requests.Session() as session:
+                response = session.request(
+                    method, url, timeout=attempt_timeout, stream=True, **kwargs
+                )
+                with lock:
+                    state["response"] = response
+                    abandoned = state["abandoned"]
+                if not abandoned and not stream:
+                    # Read the body here, so the caller's deadline bounds it too.
+                    _ = response.content
+            outcome = response
+        except BaseException as exc:  # handed to the waiting caller
+            outcome = exc
+        with lock:
+            state["outcome"] = outcome
+            abandoned = state["abandoned"]
+        if abandoned and response is not None:
+            response.close()
+        finished.set()
+
+    threading.Thread(
+        target=contextvars.copy_context().run,
+        args=(exchange,),
+        name="mainsequence-request-within-budget",
+        daemon=True,
+    ).start()
+    try:
+        finished.wait(budget.remaining)
+    finally:
+        with lock:
+            outcome = state["outcome"]
+            if outcome is None:
+                state["abandoned"] = True
+            started = state["response"]
+        if outcome is None and started is not None:
+            # Wakes a read that is still waiting for bytes.
+            with suppress(OSError, RuntimeError, ValueError):
+                started.raw.shutdown()
+    if outcome is None:
+        raise requests.Timeout("The SDK request did not finish within its total timeout budget.")
+    if isinstance(outcome, BaseException):
+        raise outcome
+    return outcome
 
 
 class DeadlineHTTPAdapter(HTTPAdapter):

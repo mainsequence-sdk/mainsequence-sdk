@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -272,3 +273,42 @@ def test_the_release_calls_skill_tells_code_to_let_release_errors_through():
     assert "except ReleaseCallError: raise" in content
     assert "error.add_note(" in content
     assert "No module catches a `ReleaseCallError` to raise a different exception" in content
+
+
+def test_installed_application_skills_route_to_direct_and_streamed_release_requests(
+    tmp_path, monkeypatch
+):
+    from mainsequence.client import ResourceRelease
+
+    installed = copy_scaffold_skills(
+        code_repository_dir=tmp_path,
+        library_name="mainsequence",
+        namespace="mainsequence",
+        skills_path=SCAFFOLD_ROOT / "skills",
+        pinned_version="9.0.58",
+        command="mainsequence code-repository update-agent-skills",
+    ).destination_root
+    guide = installed / "application_surfaces/release_calls/SKILL.md"
+    for path in ("sdk_code_repository_execution", "application_surfaces/api_surfaces"):
+        assert "release_calls/SKILL.md" in (installed / path / "SKILL.md").read_text()
+
+    content = guide.read_text()
+    request = MagicMock()
+    monkeypatch.setattr(ResourceRelease, "request", request)
+    scope = {"consume": MagicMock()}
+
+    def run_example(section):
+        source = (
+            content.split(f"## {section}\n", 1)[1].split("```python\n", 1)[1].split("```", 1)[0]
+        )
+        exec(compile(source, str(guide), "exec"), scope)
+
+    run_example("Send a request")
+    request.assert_called_once_with("POST", "/v1/prices", timeout=60, json={"symbol": "ABC"})
+    request.reset_mock()
+    response = request.return_value.__enter__.return_value
+    response.iter_content.return_value = [b"prices"]
+    run_example("Stream a response")
+    request.assert_called_once_with("GET", "/v1/export", timeout=60, stream=True)
+    scope["consume"].assert_called_once_with(b"prices")
+    request.return_value.__exit__.assert_called_once()

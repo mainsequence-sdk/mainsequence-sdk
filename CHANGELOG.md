@@ -4,6 +4,14 @@ All notable changes to this project should be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows versioned releases.
 
+## [9.0.58] - 2026-12-30
+
+**Streaming release requests.** `ResourceRelease.request()` and `arequest()`
+accept `stream=True`. Read chunks inside a response context manager under the
+original deadline. The SDK handles readiness, token refresh and tracing.
+Libraries can pin the expected release address with `expected_rpc_url`, and
+read the platform's `retry_after_ms` from readiness errors. See ADR 0044.
+
 ## [9.0.57] - 2026-12-29
 
 **Recorded inference with a PDF.** On a `user` message of `InferenceClient.complete()`, the

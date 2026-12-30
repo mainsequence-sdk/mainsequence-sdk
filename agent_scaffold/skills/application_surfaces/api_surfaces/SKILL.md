@@ -356,6 +356,16 @@ and `resources/read` on the release's `/mcp`, behind the same authentication
 as tools. Do not register your own `skill://` resources. See
 [Skills](https://mainsequence-sdk.github.io/mainsequence-sdk/knowledge/fastapi/#skills).
 
+### Call another release from a handler
+
+Use the [release calls skill](../release_calls/SKILL.md) when a handler calls
+another Main Sequence service. Call an installed client such as MetaTables
+directly. For a service without a client, use `release.request()` or
+`await release.arequest()`. Use `stream=True` for large responses.
+The SDK handles cold starts and verified caller deadlines automatically.
+Skip health probes, wake loops, startup pings and per-call deadline wrappers.
+Run synchronous client calls in a sync route or with `asyncio.to_thread`.
+
 ### Bound a handler's work by its caller's time
 
 `install_request_identity(app)` turns a verified caller's
