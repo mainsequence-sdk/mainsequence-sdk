@@ -30,6 +30,13 @@ API_START = {
     "memory_limit": "1024Mi",
 }
 WORKFLOW = "api_version: '3.0.0'\nname: demo\nresources: []\n"
+SIGN_IN = {
+    "MAINSEQUENCE_ENDPOINT": "https://platform.example.test",
+    "MAINSEQUENCE_AUTH_MODE": "jwt",
+    "MAINSEQUENCE_ACCESS_TOKEN": "access-value",
+    "MAINSEQUENCE_REFRESH_TOKEN": "refresh-value",
+}
+SIGN_IN_NAMES = [flag for name in SIGN_IN for flag in ("-e", name)]
 
 
 @pytest.fixture()
@@ -45,6 +52,7 @@ def local_run(cli_mod, monkeypatch):
         "start_refusal": "",
         "healthy": True,
         "docker": [],
+        "environments": [],
     }
 
     def _validate(code_repository_branch_uid, *, path, content):
@@ -53,19 +61,22 @@ def local_run(cli_mod, monkeypatch):
             path, {"valid": True, "errors": [], "starts": [JOB_START, API_START]}
         )
 
-    def _run_job(command):
+    def _run_job(command, environment=None):
         state["docker"].append(("run", list(command)))
+        state["environments"].append(dict(environment or {}))
         return state["job_rc"]
 
-    def _start_server(command):
+    def _start_server(command, environment=None):
         state["docker"].append(("start", list(command)))
+        state["environments"].append(dict(environment or {}))
         return state["start_rc"], state["start_refusal"]
 
     def _wait(name, url, **kwargs):
         state["docker"].append(("health", name, url))
         return state["healthy"]
 
-    monkeypatch.setattr(cli_mod, "_require_login", lambda: {"username": "u"})
+    monkeypatch.setattr(cli_mod, "_require_login", lambda: {"username": "ada"})
+    monkeypatch.setattr(cli_mod, "session_environment", lambda: dict(SIGN_IN))
     monkeypatch.setattr(
         cli_mod, "_resolve_code_repository_branch_uid_for_command", lambda *a, **k: "branch-uid"
     )
@@ -122,11 +133,74 @@ def test_a_job_runs_to_its_end_and_passes_on_exit_code_zero(
         "--memory", "2048m",
         "-e", "LOG_LEVEL=INFO",
         "-e", "PYTHONPATH=/workspace/src:/workspace",
+        *SIGN_IN_NAMES,
         "demo-img:tag",
         "python", "/workspace/jobs/daily_prices.py", "sync",
     ]  # fmt: skip
     assert "python /workspace/jobs/daily_prices.py sync" in result.output
     assert "exit code 0" in result.output
+
+
+def test_the_code_is_signed_in_as_the_person_and_the_command_says_so(
+    cli_mod, runner, git_checkout, local_run
+):
+    target = _checkout(git_checkout)
+
+    for key in ("daily-prices", "prices-api"):
+        local_run["docker"].clear()
+        local_run["environments"].clear()
+
+        result = _run(cli_mod, runner, target, key)
+
+        assert result.exit_code == 0, result.output
+        command = next(entry[1] for entry in local_run["docker"] if entry[0] in ("run", "start"))
+        # Docker is given the names; the values are in its environment only,
+        # never on the command line, and never in what the command prints.
+        assert local_run["environments"] == [SIGN_IN]
+        for name in SIGN_IN:
+            assert command[command.index(name) - 1] == "-e"
+        assert not any("access-value" in part or "refresh-value" in part for part in command)
+        assert "access-value" not in result.output
+        assert "refresh-value" not in result.output
+        assert "Signed in to the platform as ada: the code acts as you" in result.output
+        assert "--no-sign-in" in result.output
+
+
+def test_no_sign_in_gives_the_code_nothing_of_the_session(
+    cli_mod, runner, git_checkout, local_run, monkeypatch
+):
+    target = _checkout(git_checkout)
+
+    def _never():
+        raise AssertionError("The session must not be read with --no-sign-in.")
+
+    monkeypatch.setattr(cli_mod, "session_environment", _never)
+
+    result = _run(cli_mod, runner, target, "daily-prices", "--no-sign-in")
+
+    assert result.exit_code == 0, result.output
+    command = local_run["docker"][0][1]
+    assert not any(part.startswith("MAINSEQUENCE_") for part in command)
+    assert local_run["environments"] == [{}]
+    assert "Not signed in to the platform" in result.output
+    assert "Signed in to the platform as" not in result.output
+
+
+def test_a_session_that_cannot_be_renewed_starts_nothing(
+    cli_mod, runner, git_checkout, local_run, monkeypatch
+):
+    target = _checkout(git_checkout)
+
+    def _expired():
+        raise cli_mod.NotLoggedIn("Not logged in. Run `mainsequence login`.")
+
+    monkeypatch.setattr(cli_mod, "session_environment", _expired)
+
+    result = _run(cli_mod, runner, target, "daily-prices")
+
+    assert result.exit_code == 1
+    assert "mainsequence login" in result.output
+    assert local_run["docker"] == []
 
 
 def test_a_job_that_fails_keeps_its_exit_code(cli_mod, runner, git_checkout, local_run):
@@ -397,6 +471,55 @@ def test_a_refused_validation_is_an_error_with_the_platforms_words(monkeypatch):
 
     assert "403" in str(raised.value)
     assert "You cannot change this branch." in str(raised.value)
+
+
+def test_the_session_environment_is_what_the_sdks_client_reads(monkeypatch):
+    from mainsequence.cli import api
+
+    monkeypatch.setattr(api, "current_access_token", lambda: ("fresh-access", 1))
+    monkeypatch.setattr(api, "_refresh_token", lambda: "the-refresh")
+    monkeypatch.setattr(api, "backend_url", lambda: "https://platform.example.test/")
+
+    assert api.session_environment() == {
+        "MAINSEQUENCE_ENDPOINT": "https://platform.example.test",
+        "MAINSEQUENCE_AUTH_MODE": "jwt",
+        "MAINSEQUENCE_ACCESS_TOKEN": "fresh-access",
+        "MAINSEQUENCE_REFRESH_TOKEN": "the-refresh",
+    }
+
+    # A session without a refresh token is passed as it is.
+    monkeypatch.setattr(api, "_refresh_token", lambda: None)
+    assert "MAINSEQUENCE_REFRESH_TOKEN" not in api.session_environment()
+
+
+def test_docker_gets_the_passed_variables_in_its_environment(monkeypatch):
+    from mainsequence.cli import docker_utils
+
+    seen = {}
+
+    class _Done:
+        returncode = 0
+        stderr = ""
+
+    def _run(command, **kwargs):
+        seen["command"] = command
+        seen["env"] = kwargs.get("env")
+        return _Done()
+
+    monkeypatch.setattr(docker_utils.subprocess, "run", _run)
+    monkeypatch.setenv("PATH_MARKER", "kept")
+
+    assert docker_utils.run_job_locally(["docker", "run", "img"], {"A": "1"}) == 0
+    assert seen["env"]["A"] == "1"
+    # The rest of the environment is kept: Docker needs it.
+    assert seen["env"]["PATH_MARKER"] == "kept"
+
+    docker_utils.run_job_locally(["docker", "run", "img"])
+    assert seen["env"] is None
+
+    assert docker_utils.start_server_locally(["docker", "run", "img"], {"B": "2"}) == (0, "")
+    assert seen["command"][:3] == ["docker", "run", "-d"]
+    assert seen["env"]["B"] == "2"
 
 
 def test_local_run_command_keeps_the_platforms_values(tmp_path):

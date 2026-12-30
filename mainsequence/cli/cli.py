@@ -160,6 +160,7 @@ from .api import (
     search_code_repositories,
     semantic_search_agents,
     send_agent_session_a2a_message,
+    session_environment,
     update_cloud_tenancy_images,
     update_code_repository_job_scheduled_command_args,
     update_organization_team,
@@ -8420,6 +8421,11 @@ def code_repository_run_locally(
         "--port",
         help="The port of this computer an API or an Agent answers on (default: the platform's)",
     ),
+    no_sign_in: bool = typer.Option(
+        False,
+        "--no-sign-in",
+        help="Start the code without your sign-in: what it asks of the platform is refused",
+    ),
 ):
     """
     Start one Job, API or Agent of the repository on this computer, the way the
@@ -8436,6 +8442,12 @@ def code_repository_run_locally(
       does before it sends requests to a new deployment. When it answers, the
       address is printed and the output is shown until you press Ctrl+C.
 
+    The code is signed in to the platform as you: the container gets the session
+    of this command line, so what the code asks of the platform is done with your
+    rights. On the platform the resource has its own identity, not yours, so what
+    it is allowed there can differ. Pass `--no-sign-in` to start it without a
+    sign-in, for code you do not want to act as you.
+
     Nothing is created or deployed on the platform.
 
     Parameters
@@ -8450,6 +8462,8 @@ def code_repository_run_locally(
         The port of this computer the server answers on, when the platform's
         port is taken here. Inside the container the server listens on the
         platform's port all the same.
+    no_sign_in:
+        Start the code without your sign-in.
 
     Examples
     --------
@@ -8458,9 +8472,10 @@ def code_repository_run_locally(
     mainsequence code-repository run-locally daily-prices
     mainsequence code-repository run-locally prices-api --port 8080
     mainsequence code-repository run-locally prices-api --image-ref my-repository:dev
+    mainsequence code-repository run-locally daily-prices --no-sign-in
     ```
     """
-    _require_login()
+    session = _require_login()
 
     code_repository_dir = _resolve_code_repository_dir(None, path)
     files = workflow_files(code_repository_dir)
@@ -8521,9 +8536,34 @@ def code_repository_run_locally(
         f"{start['cpu_limit']} of CPU and {start['memory_limit']} of memory."
     )
 
+    sign_in: dict[str, str] = {}
+    if no_sign_in:
+        info("Not signed in to the platform: what the code asks of it is refused.")
+    else:
+        try:
+            sign_in = session_environment()
+        except NotLoggedIn as e:
+            error(str(e))
+            raise typer.Exit(1) from e
+        who = str((session or {}).get("username") or "").strip()
+        info(
+            "Signed in to the platform as "
+            + (who or "you")
+            + ": the code acts as you, with your rights."
+        )
+        info(
+            "On the platform it has its own identity, so what it is allowed there can differ. "
+            "Pass --no-sign-in to start it without your sign-in."
+        )
+
     port = start.get("port")
     if not port:
-        rc = run_job_locally(local_run_command(code_repository_dir, start, image_ref=ref))
+        rc = run_job_locally(
+            local_run_command(
+                code_repository_dir, start, image_ref=ref, pass_environment=sign_in
+            ),
+            sign_in,
+        )
         if rc != 0:
             error(f"The Job ended with exit code {rc}. On the platform this run fails.")
             raise typer.Exit(rc)
@@ -8534,9 +8574,15 @@ def code_repository_run_locally(
     stop_container(name)
     published = local_port or port
     command = local_run_command(
-        code_repository_dir, start, image_ref=ref, name=name, remove=False, local_port=published
+        code_repository_dir,
+        start,
+        image_ref=ref,
+        name=name,
+        remove=False,
+        local_port=published,
+        pass_environment=sign_in,
     )
-    rc, refusal = start_server_locally(command)
+    rc, refusal = start_server_locally(command, sign_in)
     if rc != 0:
         error("Docker could not start the container:")
         typer.echo(refusal)

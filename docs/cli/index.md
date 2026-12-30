@@ -774,6 +774,7 @@ command says so.
 mainsequence code-repository run-locally daily-prices
 mainsequence code-repository run-locally prices-api --port 8080
 mainsequence code-repository run-locally prices-api --image-ref my-repository:dev
+mainsequence code-repository run-locally daily-prices --no-sign-in
 ```
 
 `run-locally` starts one resource of the repository's workflow files the way
@@ -806,12 +807,30 @@ The container runs as the image's user (10000 on every image the platform
 builds), with the declared `cpu_request` and `memory_request` as its limits, as
 on the platform.
 
+**The code is signed in as you.** The container gets the session of your
+command line, in the variables the SDK's client reads
+(`MAINSEQUENCE_ENDPOINT`, `MAINSEQUENCE_AUTH_MODE`, `MAINSEQUENCE_ACCESS_TOKEN`,
+`MAINSEQUENCE_REFRESH_TOKEN`), so what the code asks of the platform is done
+with your rights, and it renews its access token itself for as long as it
+runs. The command says so when it starts. Three things follow:
+
+- On the platform the resource has its own identity, not yours. Code that is
+  allowed something locally because you are allowed it can be refused once
+  deployed, and the other way round. A local start does not prove what the
+  deployed resource may read or change.
+- Everything in the container can use your session: your code and every
+  package the image holds. Pass `--no-sign-in` to start code you do not want
+  to act as you; what it asks of the platform is then refused.
+- Docker gets the tokens through its environment, by name, so they are on no
+  command line. `docker inspect` of the running container shows them to anyone
+  who can use Docker on your computer. The container is removed when the
+  command ends.
+
 What a local start does not have, because a deployment decides it and no file
 does: the public address, the allowed origins, the identity of the workload and
-of its callers, and the values of Secrets. The container is not signed in to
-the platform. On Linux without Docker Desktop, the mounted checkout keeps your
-own user as its owner, so code that writes into `/workspace` can be refused
-there while it is allowed on the platform.
+of its callers, and the values of Secrets. On Linux without Docker Desktop, the
+mounted checkout keeps your own user as its owner, so code that writes into
+`/workspace` can be refused there while it is allowed on the platform.
 
 When the key is not found, the command lists the keys that can be started and
 the errors the platform found in the files. It needs a platform that answers

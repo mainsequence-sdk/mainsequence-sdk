@@ -69,9 +69,14 @@ answers how it would start the resource; the command starts that in a container 
   Ctrl+C; when it does not, the end of the output is printed and the command ends with 1.
 - `--port` publishes an API or an Agent on another port of your computer when the platform's is
   taken. `--image-ref` names another image.
+- The code is signed in to the platform as you: the container gets the session of your command
+  line in the variables the SDK's client reads, and the command says so. On the platform the
+  resource has its own identity, so what it is allowed there can differ. `--no-sign-in` starts
+  the code without your session. The tokens are passed to Docker by name, never on a command
+  line.
 
 Nothing is created or deployed. A local start has no public address, no workload identity and
-no Secret values, and the container is not signed in to the platform. The command needs a
+no Secret values. The command needs a
 platform that answers how a resource starts (`starts` on workflow validation); with an earlier
 platform it finds no key to start.
 

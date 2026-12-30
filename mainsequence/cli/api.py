@@ -990,6 +990,30 @@ def get_code_repository_dependency_recipe() -> str:
     return recipe
 
 
+def session_environment() -> dict[str, str]:
+    """
+    The variables that sign a program in to the platform as the current session.
+
+    They are the ones the SDK's client reads: the platform's address, the access
+    token, renewed first when it is about to expire, and the refresh token, with
+    which the program renews the access token itself. Renewing does not replace
+    the refresh token, so the command line stays signed in.
+
+    Raises:
+        NotLoggedIn: when there is no session or it cannot be renewed.
+    """
+    access, _expiry = current_access_token()
+    environment = {
+        "MAINSEQUENCE_ENDPOINT": backend_url().rstrip("/"),
+        "MAINSEQUENCE_AUTH_MODE": "jwt",
+        "MAINSEQUENCE_ACCESS_TOKEN": access,
+    }
+    refresh = (_refresh_token() or "").strip()
+    if refresh:
+        environment["MAINSEQUENCE_REFRESH_TOKEN"] = refresh
+    return environment
+
+
 def validate_code_repository_workflow(
     code_repository_branch_uid: str,
     *,

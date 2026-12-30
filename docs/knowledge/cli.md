@@ -130,7 +130,8 @@ mainsequence code-repository build-docker-env --path .
 mainsequence code-repository run-locally <KEY> --path .
 # the platform answers the command, environment, port, health path and limits from the
 # workflow file in the checkout; a Job is judged by its exit code, an API or an Agent by
-# its health path (--port when the platform's port is taken on this computer)
+# its health path (--port when the platform's port is taken on this computer); the code is
+# signed in as you, not as the resource's own identity (--no-sign-in to start it without)
 
 # Current code repository status
 mainsequence code-repository current --debug --json

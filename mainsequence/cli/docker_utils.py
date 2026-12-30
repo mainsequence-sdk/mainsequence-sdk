@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import os
 import pathlib
 import re
 import shutil
@@ -315,6 +316,7 @@ def local_run_command(
     name: str | None = None,
     remove: bool = True,
     local_port: int | None = None,
+    pass_environment: Iterable[str] = (),
 ) -> list[str]:
     """
     The `docker run` that starts a Job, an API or an Agent as the platform would.
@@ -325,6 +327,10 @@ def local_run_command(
     on `local_port` when the platform's port is taken here.
     A server's container is not removed when it stops (`remove=False`), so the
     end of its output can still be read; the caller removes it.
+
+    `pass_environment` names variables Docker takes from the environment it is
+    started in. A sign-in goes that way, by name only, so that no token is on a
+    command line, where every program of the computer can read it.
     """
     cmd = ["docker", "run", "--platform", IMAGE_PLATFORM]
     if remove:
@@ -343,15 +349,24 @@ def local_run_command(
     ]
     for key, value in (start.get("env") or {}).items():
         cmd += ["-e", f"{key}={value}"]
+    for key in pass_environment:
+        cmd += ["-e", key]
     port = start.get("port")
     if port:
         cmd += ["-p", f"127.0.0.1:{local_port or port}:{port}"]
     return [*cmd, image_ref, *[str(part) for part in start["command"]]]
 
 
-def run_job_locally(command: Sequence[str]) -> int:
-    """Run a Job's container to its end, its output on this terminal; its exit code."""
-    return subprocess.run(list(command)).returncode
+def _docker_environment(environment: Mapping[str, str] | None) -> dict[str, str] | None:
+    return {**os.environ, **environment} if environment else None
+
+
+def run_job_locally(command: Sequence[str], environment: Mapping[str, str] | None = None) -> int:
+    """Run a Job's container to its end, its output on this terminal; its exit code.
+
+    `environment` is added to the environment Docker is started in, for the
+    variables the command passes by name."""
+    return subprocess.run(list(command), env=_docker_environment(environment)).returncode
 
 
 def container_running(name: str) -> bool:
@@ -388,12 +403,16 @@ def wait_until_healthy(
     return False
 
 
-def start_server_locally(command: Sequence[str]) -> tuple[int, str]:
+def start_server_locally(
+    command: Sequence[str], environment: Mapping[str, str] | None = None
+) -> tuple[int, str]:
     """Start a server's container in the background; Docker's return code and
     what it said when it refused."""
     cmd = list(command)
     cmd.insert(2, "-d")
-    p = subprocess.run(cmd, capture_output=True, text=True)
+    p = subprocess.run(
+        cmd, capture_output=True, text=True, env=_docker_environment(environment)
+    )
     return p.returncode, (p.stderr or "").strip()
 
 
