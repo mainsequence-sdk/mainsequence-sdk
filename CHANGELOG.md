@@ -54,6 +54,27 @@ devcontainer file that mounted the checkout at `/app` is moved to `/workspace`. 
 needs a sign-in, a checkout on a branch the platform knows, and a platform that returns the
 recipe; an earlier platform answers the recipe request with 404, and the command prints that.
 
+**`mainsequence code-repository run-locally <KEY>` starts a Job, an API or an Agent on your
+computer the way the platform would.** `KEY` is the resource's `key` in
+`.mainsequence/workflows/*.yaml`. The platform reads the workflow file of your checkout and
+answers how it would start the resource; the command starts that in a container of the image
+`build-docker-env` made, with your checkout at `/workspace`:
+
+- The command, the folder, the environment variables, the port, the health path and the CPU and
+  memory limits are the platform's own answer. The code does not have to be pushed.
+- A Job runs to its end and the command ends with its exit code, which is what decides a run on
+  the platform.
+- An API or an Agent is started and its health path is asked every 2 seconds, up to 60 times, as
+  the platform does. When it answers, the address is printed and the output is shown until
+  Ctrl+C; when it does not, the end of the output is printed and the command ends with 1.
+- `--port` publishes an API or an Agent on another port of your computer when the platform's is
+  taken. `--image-ref` names another image.
+
+Nothing is created or deployed. A local start has no public address, no workload identity and
+no Secret values, and the container is not signed in to the platform. The command needs a
+platform that answers how a resource starts (`starts` on workflow validation); with an earlier
+platform it finds no key to start.
+
 ## [9.0.57] - 2026-12-29
 
 **Recorded inference with a PDF.** On a `user` message of `InferenceClient.complete()`, the

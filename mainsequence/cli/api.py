@@ -990,6 +990,42 @@ def get_code_repository_dependency_recipe() -> str:
     return recipe
 
 
+def validate_code_repository_workflow(
+    code_repository_branch_uid: str,
+    *,
+    path: str,
+    content: str,
+) -> dict[str, Any]:
+    """
+    Ask the platform to validate one workflow file of a branch, as it is on this computer.
+
+    Nothing is created or deployed. The answer's `starts` says how the platform
+    would start each Job, API and Agent of a valid file.
+    """
+    normalized_uid = str(code_repository_branch_uid).strip()
+    if not normalized_uid:
+        raise ApiError("CodeRepositoryBranch UID is required.")
+    r = authed(
+        "POST",
+        f"/api/v1/code-repository-branches/{normalized_uid}/validate-workflow/",
+        {"path": path, "content": content},
+    )
+    if not r.ok:
+        detail = ""
+        try:
+            body = r.json()
+            detail = str(body.get("detail") or "") if isinstance(body, dict) else ""
+        except ValueError:
+            pass
+        raise ApiError(
+            f"Workflow validation failed ({r.status_code})" + (f": {detail}" if detail else ".")
+        )
+    payload = r.json()
+    if not isinstance(payload, dict):
+        raise ApiError("Workflow validation returned an unexpected payload.")
+    return payload
+
+
 def get_code_repository_repository(
     repository_uid: str,
     *,

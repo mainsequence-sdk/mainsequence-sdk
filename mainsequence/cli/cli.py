@@ -164,6 +164,7 @@ from .api import (
     update_code_repository_job_scheduled_command_args,
     update_organization_team,
     validate_code_repository_name,
+    validate_code_repository_workflow,
 )
 from .browser_auth import (
     BrowserAuthError,
@@ -174,12 +175,21 @@ from .code_repository_status import detect_current_code_repository
 from .docker_utils import (
     build_dependency_image,
     compute_docker_image_ref,
+    container_output,
     dependency_input,
     find_built_dependency_image,
+    follow_container,
+    image_exists,
     image_registry_host,
+    local_run_command,
     pull_image,
     registry_sign_in_command,
+    run_job_locally,
+    start_server_locally,
+    stop_container,
     tag_image,
+    wait_until_healthy,
+    workflow_files,
     write_devcontainer_config,
 )
 from .doctor import run_doctor
@@ -8392,6 +8402,166 @@ def _report_registry_refusal(image_uri: str, *, failed: bool = True) -> None:
         "If the sign-in or the pull is refused, ask the administrator of your cloud "
         "for permission to pull from this registry."
     )
+
+
+@code_repository.command("run-locally")
+def code_repository_run_locally(
+    key: str = typer.Argument(
+        ..., help="The `key` of a Job, API or Agent in a workflow file of the repository"
+    ),
+    path: str | None = typer.Option(None, "--path", help="CodeRepository directory"),
+    image_ref: str | None = typer.Option(
+        None,
+        "--image-ref",
+        help="The image to run on (default: the one build-docker-env made for this checkout)",
+    ),
+    local_port: int | None = typer.Option(
+        None,
+        "--port",
+        help="The port of this computer an API or an Agent answers on (default: the platform's)",
+    ),
+):
+    """
+    Start one Job, API or Agent of the repository on this computer, the way the
+    platform would start it.
+
+    The platform reads the workflow file as it is in the checkout and answers how
+    it would start the resource: its command, folder, environment, port and limits.
+    The command starts that in a container of the image `build-docker-env` made,
+    with the checkout at `/workspace`.
+
+    - A Job runs to its end, with its output here. It passed when its exit code is 0,
+      as on the platform.
+    - An API or an Agent is started and its health path is asked, as the platform
+      does before it sends requests to a new deployment. When it answers, the
+      address is printed and the output is shown until you press Ctrl+C.
+
+    Nothing is created or deployed on the platform.
+
+    Parameters
+    ----------
+    key:
+        The `key` of the Job, API or Agent in `.mainsequence/workflows/*.yaml`.
+    path:
+        Explicit local path.
+    image_ref:
+        The image to run on.
+    local_port:
+        The port of this computer the server answers on, when the platform's
+        port is taken here. Inside the container the server listens on the
+        platform's port all the same.
+
+    Examples
+    --------
+    ```bash
+    mainsequence code-repository build-docker-env
+    mainsequence code-repository run-locally daily-prices
+    mainsequence code-repository run-locally prices-api --port 8080
+    mainsequence code-repository run-locally prices-api --image-ref my-repository:dev
+    ```
+    """
+    _require_login()
+
+    code_repository_dir = _resolve_code_repository_dir(None, path)
+    files = workflow_files(code_repository_dir)
+    if not files:
+        error("The repository has no workflow file in .mainsequence/workflows.")
+        raise typer.Exit(1)
+
+    try:
+        code_repository_branch_uid = _resolve_code_repository_branch_uid_for_command(
+            None,
+            code_repository_dir=code_repository_dir,
+        )
+        start = None
+        declared: list[str] = []
+        not_valid: list[tuple[str, list[dict]]] = []
+        for file_path in files:
+            relative = file_path.relative_to(code_repository_dir).as_posix()
+            answer = validate_code_repository_workflow(
+                code_repository_branch_uid,
+                path=relative,
+                content=file_path.read_text(encoding="utf-8"),
+            )
+            # A file that cannot be applied yet still says how its resources
+            # would start: code that is not pushed is what a local run is for.
+            if not answer.get("valid"):
+                not_valid.append((relative, list(answer.get("errors") or [])))
+            for candidate in answer.get("starts") or []:
+                declared.append(str(candidate.get("key")))
+                if start is None and candidate.get("key") == key:
+                    start = candidate
+            if start is not None:
+                break
+    except ApiError as e:
+        error(str(e))
+        raise typer.Exit(1) from e
+
+    if start is None:
+        error(f"No Job, API or Agent that can be started has the key {key}.")
+        if declared:
+            info("The keys that can be started: " + ", ".join(declared))
+        for relative, issues in not_valid:
+            warn(f"The platform found errors in {relative}:")
+            for issue in issues:
+                typer.echo(f"  {issue.get('path') or '-'}: {issue.get('detail') or issue.get('code')}")
+        raise typer.Exit(1)
+
+    ref = (image_ref or "").strip() or compute_docker_image_ref(code_repository_dir)
+    if not image_exists(ref):
+        error(f"Docker has no image {ref} on this computer.")
+        info("Get it first with: mainsequence code-repository build-docker-env")
+        raise typer.Exit(1)
+
+    kind = str(start.get("kind"))
+    info(f"Starting {kind} {key} as the platform would:")
+    typer.echo("  " + " ".join(str(part) for part in start["command"]))
+    info(
+        f"On {ref}, with this checkout at /workspace, "
+        f"{start['cpu_limit']} of CPU and {start['memory_limit']} of memory."
+    )
+
+    port = start.get("port")
+    if not port:
+        rc = run_job_locally(local_run_command(code_repository_dir, start, image_ref=ref))
+        if rc != 0:
+            error(f"The Job ended with exit code {rc}. On the platform this run fails.")
+            raise typer.Exit(rc)
+        success("The Job ended with exit code 0. On the platform this run succeeds.")
+        return
+
+    name = "mainsequence-" + re.sub(r"[^a-z0-9_.-]+", "-", key.lower()).strip("-")
+    stop_container(name)
+    published = local_port or port
+    command = local_run_command(
+        code_repository_dir, start, image_ref=ref, name=name, remove=False, local_port=published
+    )
+    rc, refusal = start_server_locally(command)
+    if rc != 0:
+        error("Docker could not start the container:")
+        typer.echo(refusal)
+        if "port is already allocated" in refusal or "address already in use" in refusal:
+            info(f"Port {published} is taken on this computer. Choose another with --port.")
+        stop_container(name)
+        raise typer.Exit(1)
+    health_url = f"http://127.0.0.1:{published}{start.get('health_path') or '/'}"
+    try:
+        with status(f"Waiting for {start.get('health_path')} to answer"):
+            healthy = wait_until_healthy(name, health_url)
+        if not healthy:
+            error(
+                f"{start.get('health_path')} did not answer. "
+                "On the platform this deployment does not start."
+            )
+            typer.echo(container_output(name))
+            raise typer.Exit(1)
+        success(
+            f"{start.get('health_path')} answered. On the platform this deployment starts."
+        )
+        info(f"It answers at http://127.0.0.1:{published}. Press Ctrl+C to stop it.")
+        follow_container(name)
+    finally:
+        stop_container(name)
 
 
 @code_repository.command("current")

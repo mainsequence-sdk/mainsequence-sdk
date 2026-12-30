@@ -768,6 +768,55 @@ docker run --rm -it --platform linux/amd64 -v "$PWD":/workspace my-repository:de
 A repository with neither dependency file has no dependency image, and the
 command says so.
 
+### Start a Job, an API or an Agent on your computer
+
+```bash
+mainsequence code-repository run-locally daily-prices
+mainsequence code-repository run-locally prices-api --port 8080
+mainsequence code-repository run-locally prices-api --image-ref my-repository:dev
+```
+
+`run-locally` starts one resource of the repository's workflow files the way
+the platform would start it, in a container of the image `build-docker-env`
+made. The argument is the resource's `key` in `.mainsequence/workflows/*.yaml`.
+You need Docker, a sign-in, that image, and a checkout of a repository the
+platform knows.
+
+The command sends each workflow file, as it is in your checkout, to the
+platform, and the platform answers how it would start the resource: the
+command, the folder, the environment variables, the port, the health path and
+the CPU and memory limits. Nothing is written a second time in the SDK, so a
+local start cannot drift from a deployed one. Nothing is created or deployed.
+The code does not have to be pushed: your checkout is mounted at `/workspace`,
+where the platform puts the code, so what runs is the code on your computer.
+
+- **A Job** runs to its end with its output in your terminal. The command ends
+  with the Job's exit code: 0 is a run that succeeds on the platform, anything
+  else a run that fails.
+- **An API or an Agent** is started, and the command asks its health path every
+  2 seconds, up to 60 times, as the platform does before it sends requests to a
+  new deployment. When the path answers, the command prints the address
+  (`http://127.0.0.1:<port>`) and shows the output until you press Ctrl+C. When
+  it does not, the command prints the end of the output and ends with 1. The
+  server is reachable from your computer only. Use `--port` when the platform's
+  port is taken on your computer; inside the container the server listens on
+  the platform's port all the same.
+
+The container runs as the image's user (10000 on every image the platform
+builds), with the declared `cpu_request` and `memory_request` as its limits, as
+on the platform.
+
+What a local start does not have, because a deployment decides it and no file
+does: the public address, the allowed origins, the identity of the workload and
+of its callers, and the values of Secrets. The container is not signed in to
+the platform. On Linux without Docker Desktop, the mounted checkout keeps your
+own user as its owner, so code that writes into `/workspace` can be refused
+there while it is allowed on the platform.
+
+When the key is not found, the command lists the keys that can be started and
+the errors the platform found in the files. It needs a platform that answers
+how a resource starts; an earlier platform lists no keys.
+
 ## Agents
 
 ```bash

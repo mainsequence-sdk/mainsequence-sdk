@@ -24,7 +24,10 @@ import re
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Iterable, Mapping
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 # Where the platform puts a repository's code in the image, and so where the
@@ -37,6 +40,8 @@ _WORKSPACE_MOUNT = (
 IMAGE_PLATFORM = "linux/amd64"
 # The files a dependency image is built from, in the order the platform reads them.
 DEPENDENCY_INPUT_NAMES = ("requirements.txt", "pyproject.toml")
+# Where a repository declares its Jobs, APIs and Agents.
+WORKFLOW_DIR = ".mainsequence/workflows"
 
 
 def _git_short_hash(code_repository_dir: pathlib.Path) -> str | None:
@@ -268,3 +273,145 @@ def build_dependency_image(
         ]
         p = subprocess.run(cmd, cwd=str(context_dir))
     return p.returncode
+
+
+def workflow_files(code_repository_dir: pathlib.Path) -> list[pathlib.Path]:
+    """The workflow files of the checkout, as they are on disk, in name order."""
+    folder = code_repository_dir / WORKFLOW_DIR
+    if not folder.is_dir():
+        return []
+    return sorted(
+        path for path in folder.iterdir() if path.is_file() and path.suffix in (".yaml", ".yml")
+    )
+
+
+def image_exists(image_ref: str) -> bool:
+    """Whether Docker has the image on this computer."""
+    p = subprocess.run(["docker", "image", "inspect", image_ref], capture_output=True)
+    return p.returncode == 0
+
+
+def docker_cpus(cpu_limit: str) -> str:
+    """A Kubernetes CPU quantity (`1000m`, `2`) as Docker's `--cpus` value."""
+    value = str(cpu_limit).strip()
+    cores = float(value[:-1]) / 1000 if value.endswith("m") else float(value)
+    return f"{cores:g}"
+
+
+def docker_memory(memory_limit: str) -> str:
+    """A Kubernetes memory quantity (`2048Mi`, `2Gi`) as Docker's `--memory` value."""
+    value = str(memory_limit).strip()
+    for suffix, unit in (("Mi", "m"), ("Gi", "g"), ("Ki", "k")):
+        if value.endswith(suffix):
+            return f"{value[: -len(suffix)]}{unit}"
+    return value
+
+
+def local_run_command(
+    code_repository_dir: pathlib.Path,
+    start: Mapping[str, Any],
+    *,
+    image_ref: str,
+    name: str | None = None,
+    remove: bool = True,
+    local_port: int | None = None,
+) -> list[str]:
+    """
+    The `docker run` that starts a Job, an API or an Agent as the platform would.
+
+    `start` is the platform's own answer: its command, folder, environment,
+    port and limits are used as given. The checkout is mounted where the image
+    expects the code, and a server's port is published on this computer only,
+    on `local_port` when the platform's port is taken here.
+    A server's container is not removed when it stops (`remove=False`), so the
+    end of its output can still be read; the caller removes it.
+    """
+    cmd = ["docker", "run", "--platform", IMAGE_PLATFORM]
+    if remove:
+        cmd.append("--rm")
+    if name:
+        cmd += ["--name", name]
+    cmd += [
+        "-v",
+        f"{code_repository_dir}:{WORKSPACE_DIR}",
+        "-w",
+        str(start.get("working_dir") or WORKSPACE_DIR),
+        "--cpus",
+        docker_cpus(str(start["cpu_limit"])),
+        "--memory",
+        docker_memory(str(start["memory_limit"])),
+    ]
+    for key, value in (start.get("env") or {}).items():
+        cmd += ["-e", f"{key}={value}"]
+    port = start.get("port")
+    if port:
+        cmd += ["-p", f"127.0.0.1:{local_port or port}:{port}"]
+    return [*cmd, image_ref, *[str(part) for part in start["command"]]]
+
+
+def run_job_locally(command: Sequence[str]) -> int:
+    """Run a Job's container to its end, its output on this terminal; its exit code."""
+    return subprocess.run(list(command)).returncode
+
+
+def container_running(name: str) -> bool:
+    p = subprocess.run(
+        ["docker", "inspect", "--format", "{{.State.Running}}", name],
+        capture_output=True,
+        text=True,
+    )
+    return p.returncode == 0 and p.stdout.strip() == "true"
+
+
+def wait_until_healthy(
+    name: str,
+    url: str,
+    *,
+    attempts: int = 60,
+    period_seconds: float = 2.0,
+) -> bool:
+    """
+    Ask a started server's health path until it answers, as the platform's
+    startup check does: every 2 seconds, up to 60 times. False when the
+    container stopped or the path never answered with a success.
+    """
+    for _ in range(attempts):
+        if not container_running(name):
+            return False
+        try:
+            with urllib.request.urlopen(url, timeout=3) as response:  # noqa: S310
+                if 200 <= response.status < 400:
+                    return True
+        except (urllib.error.URLError, OSError, ValueError):
+            pass
+        time.sleep(period_seconds)
+    return False
+
+
+def start_server_locally(command: Sequence[str]) -> tuple[int, str]:
+    """Start a server's container in the background; Docker's return code and
+    what it said when it refused."""
+    cmd = list(command)
+    cmd.insert(2, "-d")
+    p = subprocess.run(cmd, capture_output=True, text=True)
+    return p.returncode, (p.stderr or "").strip()
+
+
+def follow_container(name: str) -> None:
+    """Show a container's output until it ends or the person presses Ctrl+C."""
+    try:
+        subprocess.run(["docker", "logs", "-f", name])
+    except KeyboardInterrupt:
+        pass
+
+
+def container_output(name: str, *, lines: int = 40) -> str:
+    """The end of a container's output."""
+    p = subprocess.run(
+        ["docker", "logs", "--tail", str(lines), name], capture_output=True, text=True
+    )
+    return (p.stdout or "") + (p.stderr or "")
+
+
+def stop_container(name: str) -> None:
+    subprocess.run(["docker", "rm", "-f", name], capture_output=True)

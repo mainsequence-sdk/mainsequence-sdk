@@ -126,6 +126,12 @@ mainsequence code-repository build-docker-env --path .
 # pulls the dependency image the platform built for these requirements, or builds it
 # with the platform's recipe, and writes .devcontainer/devcontainer.json (code at /workspace)
 
+# Start one Job, API or Agent of the workflow files on that image, as the platform would
+mainsequence code-repository run-locally <KEY> --path .
+# the platform answers the command, environment, port, health path and limits from the
+# workflow file in the checkout; a Job is judged by its exit code, an API or an Agent by
+# its health path (--port when the platform's port is taken on this computer)
+
 # Current code repository status
 mainsequence code-repository current --debug --json
 # reports logical CodeRepository UID, current Git branch, resolved CodeRepositoryBranch UID,
