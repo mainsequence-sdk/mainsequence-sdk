@@ -1,6 +1,6 @@
 ---
 name: mainsequence-orchestration-and-releases
-description: Use this skill for Main Sequence jobs, schedules, backend-managed code-repository workflow files, code repository images, run inspection, resources, releases, and operational Artifacts. It does not own TimeIndexTableUpdater behavior, MetaTable schemas, API contracts, application UI design, or RBAC policy.
+description: Use this skill for Main Sequence jobs, schedules, backend-managed code-repository workflow files, code repository images, run inspection, owner-scoped runtime logs and traces, resources, releases, and operational Artifacts. It does not own TimeIndexTableUpdater behavior, MetaTable schemas, API contracts, application UI design, or RBAC policy.
 ---
 
 # Main Sequence Orchestration And Releases
@@ -246,6 +246,20 @@ Use owner-scoped observability rather than infrastructure discovery:
 Do not ask the user for an Environment UID for these owner operations. The SDK
 preserves the backend-owned capability scope. Do not discover Knative services,
 revisions, pods, namespaces, or provider resources to retrieve telemetry.
+
+For a platform trace, follow an exact W3C `trace_id` through the authorized
+runtime logs. Pass the 32-character lowercase hexadecimal id to the runtime
+owner's `get_logs()` or the class-level `search_logs()` on `JobRun`,
+`ResourceRelease`, `Agent`, or `AgentSession`. A collection search needs the
+exact Organization Environment UID and a bounded, timezone-aware
+`[start_time, end_time)` window. For the next page, pass `next_cursor` as
+`cursor` with the same query. Connect a hop's `parent_span_id` to the matching
+`span_id`.
+SDK `dependency.call.completed` and `dependency.call.failed` events identify
+their target with `dependency_type` and `dependency_name`. If a hop is missing,
+check the producing revision, time range, owner access, and the platform's
+support for the filter. See
+[Reading a trace](https://mainsequence-sdk.github.io/mainsequence-sdk/knowledge/infrastructure/owner_observability/#reading-a-trace).
 
 DeploymentRun build and orchestration logs remain a separate product surface;
 do not parse them as application-runtime `OwnerLogPage` rows.
