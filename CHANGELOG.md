@@ -95,6 +95,10 @@ command does that build on your computer and serves the result:
   not set, and the command names them. The build gets no sign-in. The site is served on its
   own, not inside Command Center.
 
+**`run-locally --list` prints the keys that can be started.** One line per resource, its `key`,
+a tab and its kind (`job`, `fastapi`, `harness_agent`, `static_site`), and nothing else on the
+output, so an editor or another tool can offer them. It starts nothing.
+
 ## [9.0.57] - 2026-12-29
 
 **Recorded inference with a PDF.** On a `user` message of `InferenceClient.complete()`, the

@@ -8505,9 +8505,14 @@ def _run_site_locally(
 
 @code_repository.command("run-locally")
 def code_repository_run_locally(
-    key: str = typer.Argument(
-        ...,
+    key: str | None = typer.Argument(
+        None,
         help="The `key` of a Job, API, Agent or static site in a workflow file of the repository",
+    ),
+    list_keys: bool = typer.Option(
+        False,
+        "--list",
+        help="Print the keys that can be started, one per line with its kind, and start nothing",
     ),
     path: str | None = typer.Option(None, "--path", help="CodeRepository directory"),
     image_ref: str | None = typer.Option(
@@ -8559,10 +8564,16 @@ def code_repository_run_locally(
 
     Nothing is created or deployed on the platform.
 
+    With `--list` nothing is started: the command prints one line for each
+    resource that can be started, its `key`, a tab and its kind (`job`,
+    `fastapi`, `harness_agent` or `static_site`), for a tool to read.
+
     Parameters
     ----------
     key:
         The `key` of the Job, API or Agent in `.mainsequence/workflows/*.yaml`.
+    list_keys:
+        Print the keys that can be started and start nothing.
     path:
         Explicit local path.
     image_ref:
@@ -8582,13 +8593,23 @@ def code_repository_run_locally(
     mainsequence code-repository run-locally prices-api --port 8080
     mainsequence code-repository run-locally prices-api --image-ref my-repository:dev
     mainsequence code-repository run-locally daily-prices --no-sign-in
+    mainsequence code-repository run-locally --list
     ```
     """
+    if list_keys and key:
+        error("Give a key or --list, not both.")
+        raise typer.Exit(2)
+    if not list_keys and not key:
+        error("Give the key of the resource to start, or --list to see the keys.")
+        raise typer.Exit(2)
+
     session = _require_login()
 
     code_repository_dir = _resolve_code_repository_dir(None, path)
     files = workflow_files(code_repository_dir)
     if not files:
+        if list_keys:
+            return
         error("The repository has no workflow file in .mainsequence/workflows.")
         raise typer.Exit(1)
 
@@ -8600,6 +8621,7 @@ def code_repository_run_locally(
         start = None
         build = None
         build_file_text = ""
+        listed: list[tuple[str, str]] = []
         declared: list[str] = []
         not_valid: list[tuple[str, list[dict]]] = []
         for file_path in files:
@@ -8615,18 +8637,26 @@ def code_repository_run_locally(
                 not_valid.append((relative, list(answer.get("errors") or [])))
             for candidate in answer.get("starts") or []:
                 declared.append(str(candidate.get("key")))
+                listed.append((str(candidate.get("key")), str(candidate.get("kind"))))
                 if start is None and candidate.get("key") == key:
                     start = candidate
             for candidate in answer.get("builds") or []:
                 declared.append(str(candidate.get("key")))
+                listed.append((str(candidate.get("key")), "static_site"))
                 if build is None and candidate.get("key") == key:
                     build = candidate
                     build_file_text = file_path.read_text(encoding="utf-8")
-            if start is not None or build is not None:
+            if not list_keys and (start is not None or build is not None):
                 break
     except ApiError as e:
         error(str(e))
         raise typer.Exit(1) from e
+
+    if list_keys:
+        # For a tool to read: nothing but `key<TAB>kind` lines on the output.
+        for listed_key, kind in listed:
+            typer.echo(f"{listed_key}\t{kind}")
+        return
 
     if start is None and build is not None:
         _run_site_locally(

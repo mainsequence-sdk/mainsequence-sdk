@@ -399,3 +399,74 @@ def test_the_output_folder_is_inside_the_sites_folder(tmp_path):
         docker_utils.site_output_directory(tmp_path, {**BUILD, "root_directory": ""})
         == tmp_path / "dist"
     )
+
+
+def test_list_prints_every_key_with_its_kind_and_starts_nothing(
+    cli_mod, runner, git_checkout, site_run, monkeypatch
+):
+    target = _checkout(git_checkout)
+    (target / ".mainsequence" / "workflows" / "jobs.yaml").write_text("name: jobs\n")
+    answers = {
+        ".mainsequence/workflows/jobs.yaml": {
+            "valid": False,
+            "errors": [{"path": "resources[1]", "code": "source_not_indexed"}],
+            "starts": [
+                {"key": "daily-prices", "kind": "job"},
+                {"key": "prices-api", "kind": "fastapi"},
+            ],
+            "builds": [],
+        },
+        ".mainsequence/workflows/site.yaml": {
+            "valid": True,
+            "errors": [],
+            "starts": [],
+            "builds": [dict(BUILD)],
+        },
+    }
+    monkeypatch.setattr(
+        cli_mod,
+        "validate_code_repository_workflow",
+        lambda uid, *, path, content: answers[path],
+    )
+
+    result = runner.invoke(
+        cli_mod.app, ["code-repository", "run-locally", "--list", "--path", str(target)]
+    )
+
+    assert result.exit_code == 0, result.output
+    # Every file is read, a file with errors included, and nothing else is printed.
+    assert result.stdout.splitlines() == [
+        "daily-prices\tjob",
+        "prices-api\tfastapi",
+        "docs-site\tstatic_site",
+    ]
+    assert site_run["docker"] == []
+    assert site_run["served"] == []
+
+
+def test_list_and_a_key_together_are_refused(cli_mod, runner, git_checkout, site_run):
+    target = _checkout(git_checkout)
+
+    both = runner.invoke(
+        cli_mod.app,
+        ["code-repository", "run-locally", "docs-site", "--list", "--path", str(target)],
+    )
+    neither = runner.invoke(cli_mod.app, ["code-repository", "run-locally", "--path", str(target)])
+
+    assert both.exit_code == 2
+    assert neither.exit_code == 2
+    assert "--list" in neither.output
+    assert site_run["docker"] == []
+
+
+def test_list_in_a_repository_without_workflow_files_prints_nothing(
+    cli_mod, runner, git_checkout, site_run
+):
+    target = git_checkout()
+
+    result = runner.invoke(
+        cli_mod.app, ["code-repository", "run-locally", "--list", "--path", str(target)]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert result.stdout == ""

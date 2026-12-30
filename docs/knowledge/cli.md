@@ -137,6 +137,9 @@ mainsequence code-repository run-locally <KEY> --path .
 # the site is built in that image on a copy of the checkout's files (nothing is written into
 # the checkout) and served at http://127.0.0.1:<port> until Ctrl+C; build variables that name
 # an API are not set; the site is served on its own, not inside Command Center
+mainsequence code-repository run-locally --list --path .
+# starts nothing: one line per resource that can be started, `key<TAB>kind`
+# (job, fastapi, harness_agent, static_site), for a tool to read
 
 # Current code repository status
 mainsequence code-repository current --debug --json

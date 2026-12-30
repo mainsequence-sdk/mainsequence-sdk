@@ -836,6 +836,11 @@ When the key is not found, the command lists the keys that can be started and
 the errors the platform found in the files. It needs a platform that answers
 how a resource starts; an earlier platform lists no keys.
 
+`mainsequence code-repository run-locally --list` starts nothing. It prints one
+line for each resource that can be started: its `key`, a tab, and its kind
+(`job`, `fastapi`, `harness_agent` or `static_site`). Nothing else is printed
+on the output, so an editor or another tool can read it.
+
 ### Build and open a static site on your computer
 
 ```bash
