@@ -4,7 +4,7 @@ All notable changes to this project should be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows versioned releases.
 
-## [9.0.58] - Unreleased
+## [9.0.59] - Unreleased
 
 **`mainsequence base-images list` shows every base image.** The "Main Sequence" group listed the
 base image of Python repositories only. It now lists the base images of every repository type,
@@ -98,6 +98,14 @@ command does that build on your computer and serves the result:
 **`run-locally --list` prints the keys that can be started.** One line per resource, its `key`,
 a tab and its kind (`job`, `fastapi`, `harness_agent`, `static_site`), and nothing else on the
 output, so an editor or another tool can offer them. It starts nothing.
+
+## [9.0.58] - 2026-12-30
+
+**Streaming release requests.** `ResourceRelease.request()` and `arequest()`
+accept `stream=True`. Read chunks inside a response context manager under the
+original deadline. The SDK handles readiness, token refresh and tracing.
+Libraries can pin the expected release address with `expected_rpc_url`, and
+read the platform's `retry_after_ms` from readiness errors. See ADR 0044.
 
 ## [9.0.57] - 2026-12-29
 

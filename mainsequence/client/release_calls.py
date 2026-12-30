@@ -76,6 +76,7 @@ class ReleaseCallError(ApiError):
         wake_requested_at: datetime.datetime | None = None,
         expected_cold_start_seconds: float | None = None,
         remaining_seconds: float | None = None,
+        retry_after_ms: int | None = None,
     ):
         super().__init__(message)
         self.resource_release_uid = resource_release_uid
@@ -85,6 +86,7 @@ class ReleaseCallError(ApiError):
         self.wake_requested_at = wake_requested_at
         self.expected_cold_start_seconds = expected_cold_start_seconds
         self.remaining_seconds = remaining_seconds
+        self.retry_after_ms = retry_after_ms
 
 
 class ReleaseReadinessTimeoutError(ReleaseCallError, TimeoutError):
@@ -490,7 +492,7 @@ def _deadline_too_short(
     remaining: float,
     *,
     expected_cold_start: float | None = None,
-    phase: str | None = None,
+    access: Any = None,
 ) -> ReleaseDeadlineTooShortError:
     remaining = max(0.0, remaining)
     message = f"The caller will wait {remaining:.1f}s more, too short to call release {uid}"
@@ -501,7 +503,9 @@ def _deadline_too_short(
         resource_release_uid=uid,
         remaining_seconds=remaining,
         expected_cold_start_seconds=expected_cold_start,
-        runtime_phase=phase,
+        runtime_phase=getattr(getattr(access, "runtime_presence", None), "phase", None),
+        runtime_state=getattr(getattr(access, "runtime_access", None), "state", None),
+        retry_after_ms=getattr(getattr(access, "runtime_access", None), "retry_after_ms", None),
     )
 
 
@@ -572,13 +576,23 @@ def wait_for_release(
     expected: float | None = None
     waited_on: tuple[str, str | None] | None = None
     failed_asks = 0
+    access = None
     while True:
         if expires_at is not None and time.time() >= expires_at:
             raise _requester_expired(uid)
         caller_remaining = remaining_request_seconds()
         if caller_remaining is not None and caller_remaining <= 0:
-            raise _deadline_too_short(uid, caller_remaining)
-        platform_timeout = PLATFORM_TIMEOUT_SECONDS
+            raise _deadline_too_short(uid, caller_remaining, access=access)
+        remaining = started + limit - time.monotonic()
+        if remaining <= 0 and access is not None:
+            raise _not_ready_in_time(uid, access, limit, waking_at, expected)
+        platform_timeout = min(PLATFORM_TIMEOUT_SECONDS, remaining)
+        if platform_timeout <= 0:
+            raise ReleaseReadinessTimeoutError(
+                f"Release {uid} could not be checked before its readiness deadline.",
+                resource_release_uid=uid,
+                timeout_seconds=limit,
+            )
         if caller_remaining is not None:
             platform_timeout = min(platform_timeout, caller_remaining)
         try:
@@ -638,7 +652,7 @@ def wait_for_release(
                 and caller_remaining < expected
             ):
                 raise _deadline_too_short(
-                    uid, caller_remaining, expected_cold_start=expected, phase=phase
+                    uid, caller_remaining, expected_cold_start=expected, access=access
                 )
         if waited_on != (state, phase):
             waited_on = (state, phase)
@@ -656,7 +670,7 @@ def wait_for_release(
         if caller_remaining is not None and caller_remaining < remaining:
             if caller_remaining <= 0:
                 raise _deadline_too_short(
-                    uid, caller_remaining, expected_cold_start=expected, phase=phase
+                    uid, caller_remaining, expected_cold_start=expected, access=access
                 )
             remaining = caller_remaining
         if remaining <= 0:
@@ -704,6 +718,7 @@ def _not_ready_in_time(
         runtime_phase=phase,
         wake_requested_at=waking_at,
         expected_cold_start_seconds=expected,
+        retry_after_ms=getattr(admission, "retry_after_ms", None),
     )
 
 
@@ -887,6 +902,8 @@ def request_release(
     timeout: float | tuple[float, float],
     ready_timeout: float | None = None,
     idempotent: bool = False,
+    stream: bool = False,
+    expected_rpc_url: str | None = None,
     headers: Mapping[str, str] | None = None,
     act_for_requester: bool = False,
     **kwargs: Any,
@@ -896,8 +913,6 @@ def request_release(
     _check_path(path)
     if ready_timeout is not None and _positive_seconds(ready_timeout) is None:
         raise ValueError("ready_timeout must be greater than 0")
-    if "stream" in kwargs:
-        raise TypeError("A release call reads its whole response; stream is not supported.")
     caller_headers = dict(headers or {})
     for name in caller_headers:
         if name.lower() in _RESERVED_HEADERS:
@@ -911,12 +926,26 @@ def request_release(
     grant, from_cache = _access_for_call(
         release, uid, ready_timeout=ready_timeout, cache=cache, delegation=delegation
     )
+    expected_url = expected_rpc_url.rstrip("/") if expected_rpc_url is not None else None
     replays = 1 if idempotent else 0
     while True:
+        if expected_url is not None and grant.rpc_url.rstrip("/") != expected_url:
+            cache.invalidate(uid)
+            raise ReleaseUnavailableError(
+                f"The endpoint changed for release {uid} before dispatch.",
+                resource_release_uid=uid,
+            )
         caller_remaining = remaining_request_seconds()
         if caller_remaining is not None and caller_remaining <= 0:
             raise _deadline_too_short(uid, caller_remaining)
         limit = total if caller_remaining is None else min(total, caller_remaining)
+        if stream:
+            kwargs["stream"] = True
+            kwargs["stream_timeout"] = lambda limit=limit: ReleaseRequestTimeoutError(
+                f"The response from release {uid} exceeded its read deadline.",
+                resource_release_uid=uid,
+                timeout_seconds=limit,
+            )
         sent_at = _utcnow()
         try:
             with request_budget(limit):
@@ -937,13 +966,19 @@ def request_release(
             cache.invalidate(uid)
             if delegation is not None:
                 delegation.drop(uid)
-            try:
-                if delegation is not None:
-                    after = delegation.resolve(release)(PLATFORM_TIMEOUT_SECONDS)
-                else:
-                    after = release.resolve_runtime_access(timeout=PLATFORM_TIMEOUT_SECONDS)
-            except Exception:
-                after = None
+            remaining = remaining_request_seconds()
+            check_timeout = PLATFORM_TIMEOUT_SECONDS
+            if remaining is not None:
+                check_timeout = min(check_timeout, remaining)
+            after = None
+            if check_timeout > 0:
+                try:
+                    if delegation is not None:
+                        after = delegation.resolve(release)(check_timeout)
+                    else:
+                        after = release.resolve_runtime_access(timeout=check_timeout)
+                except Exception:
+                    pass  # The failed request remains the error the caller sees.
             if after is not None:
                 cache.observe(uid, after, keep_grant=delegation is None)
             held = after is not None and _held_by_a_start(after, sent_at)
@@ -966,6 +1001,8 @@ def request_release(
             ) from error
         if response.status_code == 401 and from_cache:
             # The kept token was refused before the application ran: ask for a new one, once.
+            if stream:
+                response.close()
             cache.invalidate(uid)
             if delegation is not None:
                 delegation.drop(uid)
@@ -974,7 +1011,9 @@ def request_release(
             )
             from_cache = False
             continue
-        if response.status_code < 500:
+        if response.status_code in (401, 502, 503, 504):
+            cache.invalidate(uid)
+        elif response.status_code < 500:
             cache.record_response(uid, response.headers)
         return response
 
