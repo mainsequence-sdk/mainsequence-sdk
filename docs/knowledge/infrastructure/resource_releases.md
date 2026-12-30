@@ -66,9 +66,8 @@ release = ResourceRelease.get(pk="<RESOURCE_RELEASE_UID>")
 ```
 
 The public UID avoids display-name ambiguity and performs a detail lookup.
-For FastAPI runtime routing and readiness, use `release.resolve_runtime_access()`
-and the backend-returned routing information. Do not construct a deployment
-hostname from the name or UID.
+For HTTP calls use `release.request()` directly. It resolves runtime access
+when needed. Skip separate readiness probes and hand-built deployment URLs.
 
 ## Call a release
 
@@ -108,7 +107,10 @@ status. `path` is a path on the release; the SDK sets `Authorization`.
 | `stream` | Return after response headers and read chunks under the same deadline. Defaults to `False`. |
 | `expected_rpc_url` | Optional. A library that pinned an address can reject a changed deployment before sending. |
 | `ready_timeout` | How long a start may take. Default: twice the start time the platform expects, at least 30 seconds; or `MAINSEQUENCE_RELEASE_READY_TIMEOUT_SECONDS` (300) when the platform states none. |
-| `idempotent` | `True` allows one more send, only after a timeout that happened while the release was starting. Default `False`: the request is sent once. |
+| `idempotent` | `True` allows one more send after a timeout attributed to startup. Default `False` disables timeout replays. |
+
+The SDK can refresh a rejected cached credential once on HTTP 401. Never
+replay a write whose outcome is uncertain without checking its receipt.
 
 Each call is a span in the caller's trace: it carries `traceparent` and the
 caller's `baggage`, and writes one `dependency.call.*` log line; see
@@ -198,8 +200,9 @@ Each is a `ReleaseCallError` with `resource_release_uid`, `phase`
 | `ReleaseColdStartTimeoutError` | `timeout` ended and the platform then shows the release starting. | Yes |
 | `ReleaseRequestTimeoutError` | `timeout` ended on a serving release. | Yes |
 
-After a request times out, the SDK asks the platform once to tell the last two
-apart. A start that finished before that question is recognised only when the
+After a timeout before the response is returned, the SDK can ask the platform
+once to distinguish the last two errors if the caller still has time. A start
+that finished before that question is recognised only when the
 platform returns `scaling.serving_since`; without it, such a call reads as
 `ReleaseRequestTimeoutError`.
 
@@ -257,9 +260,9 @@ and `wait_for_runtime_access` take the option.
 
 `prewarm_releases([release_a, release_b])` asks the platform to start each,
 in parallel, and returns at once. It accepts releases or UIDs and never
-raises. Call it from an application's lifespan with the releases it depends
-on, so a chain of cold releases costs about the slowest start instead of the
-sum.
+raises. This is optional for work that needs several cold dependencies at
+once. Ordinary calls handle readiness automatically. Avoid startup pings,
+scheduled keep-alives and prewarming before every call.
 
 ### Deadlines across calls
 
@@ -268,18 +271,21 @@ wait. An application with `install_request_identity` reads it from a verified
 caller, and calls made with `request` or `release.call` inside that handler are
 bounded by what remains and send the remainder on. A call that cannot fit the
 target's expected start in that time fails with `ReleaseDeadlineTooShortError`
-before anything is sent. Without the header nothing is bounded.
+before dispatch. Without the header the SDK still enforces the request's
+own readiness and HTTP timeouts.
 
-An application reads the same time with
-`mainsequence.client.remaining_request_seconds()` to bound its own work, and
-narrows it with `request_deadline(seconds)`, which also bounds the release
-calls made inside the block:
+No per-call wrapper is needed. Use `remaining_request_seconds()` to limit
+the handler's own work. If the service imposes an additional overall limit,
+set `request_deadline(seconds)` once around that operation.
 
 ```python
 from mainsequence.client import remaining_request_seconds, request_deadline
 
 with request_deadline(60):  # this API's own limit, cut by the caller's
-    statement_timeout = min(15, remaining_request_seconds())
+    remaining = remaining_request_seconds()
+    if remaining <= 0:
+        raise TimeoutError("Caller deadline elapsed")
+    rows = query_database(timeout=min(15, remaining))
     response = release.request("POST", "/v1/enrich", timeout=30, json=rows)
 ```
 

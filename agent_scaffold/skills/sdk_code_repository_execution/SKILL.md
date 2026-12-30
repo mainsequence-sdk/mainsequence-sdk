@@ -38,6 +38,9 @@ CodeRepository-to-Agent setup and other platform capabilities.
   `.agents/skills/mainsequence/maintenance/bug_auditor/SKILL.md`
 - FastAPI APIs serving Command Center, including MCP tools and skills:
   `.agents/skills/mainsequence/application_surfaces/api_surfaces/SKILL.md`
+- Calling another release from an app, Job, tool or client library, including
+  streaming, cold starts, deadlines and retry decisions:
+  `.agents/skills/mainsequence/application_surfaces/release_calls/SKILL.md`
 - Jobs, schedules, images, resources, releases, and Artifacts:
   `.agents/skills/mainsequence/platform_operations/orchestration_and_releases/SKILL.md`
 - RBAC, access policies, constants, secrets, and acting for a requester:
