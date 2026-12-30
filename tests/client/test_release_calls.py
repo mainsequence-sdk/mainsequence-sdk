@@ -230,6 +230,7 @@ def test_readiness_has_its_own_limit_and_sends_nothing(monkeypatch):
     assert isinstance(error, TimeoutError)
     assert (error.phase, error.timeout_seconds) == ("readiness", 0.05)
     assert (error.runtime_state, error.runtime_phase) == ("waking", "starting")
+    assert error.retry_after_ms == 10
     assert error.wake_requested_at is not None
     assert platform.sent == []
     assert _release().runtime_status().state == "cold"
@@ -443,6 +444,7 @@ def test_a_deadline_shorter_than_the_expected_start_fails_before_sending(monkeyp
 
     error = raised.value
     assert error.expected_cold_start_seconds == 300
+    assert (error.runtime_state, error.retry_after_ms) == ("waking", 0)
     assert 59 < error.remaining_seconds <= 60
     assert RELEASE_UID in str(error)
     assert platform.asked == 1
@@ -547,6 +549,101 @@ def test_a_real_request_reaches_the_release_and_a_hung_one_ends_at_its_timeout(m
     assert response.json() == {"ok": True}
     assert calls[0] == ("POST", "/v1/prices", b'{"symbol": "A"}')
     assert [call[:2] for call in calls] == [("POST", "/v1/prices"), ("GET", "/v1/hang")]
+
+
+def _local_release(monkeypatch, url):
+    ready = _ready()
+    ready["access"]["rpc_url"] = url
+    replies = iter([_waking(), ready])
+    monkeypatch.setattr(
+        ResourceRelease,
+        "resolve_runtime_access",
+        lambda self, **kwargs: models_helpers_mod.ResourceReleaseRuntimeAccess.model_validate(
+            next(replies, ready)
+        ),
+    )
+    return _release()
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_stream_returns_before_body_ends_and_closes_early(monkeypatch, lines, asynchronous):
+    from tests._http_server import serve
+
+    def partial(handler, stop):
+        handler.send_response(200)
+        handler.send_header("Content-Length", "100")
+        handler.end_headers()
+        handler.wfile.write(b"abc")
+        handler.wfile.flush()
+        stop.wait()
+
+    with serve({("POST", "/rows"): partial}) as (url, calls):
+        release = _local_release(monkeypatch, url)
+        options = dict(stream=True, timeout=2, json={"limit": 1})
+        if asynchronous:
+            response = asyncio.run(release.arequest("POST", "/rows", **options))
+        else:
+            response = release.request("POST", "/rows", **options)
+        with response:
+            assert response.request.headers["Authorization"] == "Bearer runtime-token"
+            assert response.request.headers[DEADLINE_HEADER] == "2000"
+            assert next(response.iter_content(3)) == b"abc"
+            assert not lines.lines
+        assert response.raw.closed
+        assert calls == [("POST", "/rows", b'{"limit": 1}')]
+        assert [event for event, _ in lines.lines] == ["dependency.call.completed"]
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_stream_can_be_fully_consumed_once(monkeypatch, lines, stream):
+    from tests._http_server import answer_json, serve
+
+    with serve({("GET", "/data"): answer_json(200, {"ok": True})}) as (url, calls):
+        with _local_release(monkeypatch, url).request(
+            "GET", "/data", timeout=1, stream=stream
+        ) as response:
+            assert response.json() == {"ok": True}
+            assert response.json() == {"ok": True}
+            assert len(lines.lines) == 1
+        assert len(calls) == len(lines.lines) == 1
+
+
+def test_stream_deadline_interrupts_trickling_body_without_replay(monkeypatch, lines):
+    from tests._http_server import serve, trickle_body
+
+    with serve({("POST", "/slow"): trickle_body(interval=0.02, size=500)}) as (url, calls):
+        release = _local_release(monkeypatch, url)
+        start = time.monotonic()
+        with request_deadline(0.4):
+            response = release.request("POST", "/slow", timeout=30, stream=True, idempotent=True)
+        with response, pytest.raises(ReleaseRequestTimeoutError):
+            assert next(response.iter_content(1)) == b" "
+            _ = response.content
+        assert time.monotonic() - start < 2
+        assert len(calls) == 1
+        assert [event for event, _ in lines.lines] == ["dependency.call.failed"]
+
+
+def test_stream_closes_rejected_token_and_checks_the_address_again(monkeypatch):
+    from unittest.mock import Mock
+
+    changed = _ready()
+    changed["access"]["rpc_url"] = "https://different.example.test/"
+    refused = _response(401)
+    refused.close = Mock()
+    platform = Platform(monkeypatch, [_ready(), changed], [_response(), refused])
+    release = _release()
+    release.request("GET", "/prices", timeout=2)
+    with pytest.raises(ReleaseUnavailableError, match="endpoint changed"):
+        release.request(
+            "GET",
+            "/prices",
+            timeout=2,
+            stream=True,
+            expected_rpc_url="https://runtime.example.test/",
+        )
+    refused.close.assert_called_once()
+    assert len(platform.sent) == 2
 
 
 def test_a_release_is_called_by_uid_without_fetching_it(monkeypatch):

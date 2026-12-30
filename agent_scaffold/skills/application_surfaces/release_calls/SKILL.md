@@ -159,11 +159,20 @@ response = billing.request("GET", "/v1/invoices", timeout=30, act_for_requester=
 - The person's token is kept only for the rest of the request, never for the
   process.
 
+## Stream a response
+
+Use `with release.request("GET", "/v1/export", timeout=60, stream=True) as response:`
+and iterate `response.iter_content(chunk_size=65536)` inside the block. The SDK
+handles startup and credentials. The original deadline covers body reads.
+Stop at the consumer's byte limit and let the block close the response.
+Do not replay a partially read response or a write after a timeout.
+With `arequest`, move synchronous body consumption off the event loop.
+
 ## A client library with its own HTTP client
 
 Use `request` whenever you can. A client library for an API on a release may
 instead need its own `requests` or `httpx` client: one connection pool for its
-whole life, streamed responses, or its own test seam. It then sends each call
+whole life or its own test seam. It then sends each call
 inside `release.call(...)`, which does around the library's send what
 `request` does around its own. Without it, every call breaks the trace, skips
 the caller's deadline, and asks the platform every time or misses a release

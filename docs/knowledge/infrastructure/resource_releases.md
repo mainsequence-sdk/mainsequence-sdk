@@ -105,6 +105,8 @@ status. `path` is a path on the release; the SDK sets `Authorization`.
 | Argument | Meaning |
 | --- | --- |
 | `timeout` | Required. How long the application's work may take once it is running. |
+| `stream` | Return after response headers and read chunks under the same deadline. Defaults to `False`. |
+| `expected_rpc_url` | Optional. A library that pinned an address can reject a changed deployment before sending. |
 | `ready_timeout` | How long a start may take. Default: twice the start time the platform expects, at least 30 seconds; or `MAINSEQUENCE_RELEASE_READY_TIMEOUT_SECONDS` (300) when the platform states none. |
 | `idempotent` | `True` allows one more send, only after a timeout that happened while the release was starting. Default `False`: the request is sent once. |
 
@@ -112,11 +114,29 @@ Each call is a span in the caller's trace: it carries `traceparent` and the
 caller's `baggage`, and writes one `dependency.call.*` log line; see
 [Traces](../server/caller_context.md#traces).
 
+### Read a large response
+
+Use the ordinary request with `stream=True`. The SDK handles a cold start and
+authentication. The caller chooses how much data to retain.
+
+```python
+with release.request("GET", "/v1/export", timeout=60, stream=True) as response:
+    response.raise_for_status()
+    for chunk in response.iter_content(chunk_size=64 * 1024):
+        consume(chunk)
+```
+
+Keep the response in a `with` block so stopping early releases the connection.
+The same deadline covers the headers and body. A slow body can raise
+`ReleaseRequestTimeoutError` during iteration. After the SDK returns the
+response it never replays the request. An async caller can use `arequest`
+for the headers and move the synchronous body reader to a worker thread.
+See [ADR 0044](../../adr/0044-streaming-release-requests.md).
+
 ### With your own HTTP client
 
-`request` sends each call on a connection of its own and reads the whole
-response. A client library that must keep its own `requests` or `httpx` client,
-for one connection pool, for streaming or for its own test seams, sends each
+`request` sends each call on a connection of its own. A client library that
+must keep its own `requests` or `httpx` client for one connection pool or its own test seams sends each
 call inside `release.call(...)`:
 
 ```python

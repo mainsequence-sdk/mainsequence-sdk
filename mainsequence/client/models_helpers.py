@@ -1304,6 +1304,8 @@ class ResourceRelease(
         timeout: float | tuple[float, float],
         ready_timeout: float | None = None,
         idempotent: bool = False,
+        stream: bool = False,
+        expected_rpc_url: str | None = None,
         headers: dict[str, str] | None = None,
         act_for_requester: bool = False,
         **kwargs: Any,
@@ -1342,6 +1344,12 @@ class ResourceRelease(
         falls back to the application's own access. Use it on routes people
         call, not for background work.
 
+        With ``stream=True``, use the response as a context manager and read
+        chunks with ``iter_content()``. The original timeout includes the body.
+        After headers reach the caller a read failure never replays the request.
+        A caller that pins its deployment can pass ``expected_rpc_url`` to
+        reject a changed address before sending (ADR 0044).
+
         ``kwargs`` go to ``requests`` (``json``, ``params``, ``data``, …). The
         response is returned whatever its status. Raises
         ``ReleaseReadinessTimeoutError``, ``ReleaseUnavailableError``,
@@ -1355,6 +1363,8 @@ class ResourceRelease(
             timeout=timeout,
             ready_timeout=ready_timeout,
             idempotent=idempotent,
+            stream=stream,
+            expected_rpc_url=expected_rpc_url,
             headers=headers,
             act_for_requester=act_for_requester,
             **kwargs,
