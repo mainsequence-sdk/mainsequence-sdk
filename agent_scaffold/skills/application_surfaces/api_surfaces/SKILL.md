@@ -177,7 +177,8 @@ instrumentation takes precedence.
 
 Use the SDK's JSON logger when an application event needs correlation. Read
 `trace_id`, `span_id`, and `parent_span_id` from the top level. A log line
-written while handling a request carries the request's own ids. Its
+written while handling a request carries the request's own ids, or, inside a
+span the application's instrumentation records, that span's. The request's
 `parent_span_id` is null when the request arrived without a valid
 `traceparent`, and the terminal request event then has no `parent_span_id`.
 The SDK leaves OpenTelemetry provider and OTLP exporter setup to applications

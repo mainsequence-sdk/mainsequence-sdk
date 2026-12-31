@@ -13,6 +13,7 @@ from uuid import uuid4
 
 import pytest
 import requests
+import structlog
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from opentelemetry import context as otel_context
@@ -288,6 +289,49 @@ def test_log_lines_of_a_recording_span_carry_its_parent_and_keep_the_nested_obje
     }
     assert {key: line[key] for key in ids} == ids
     assert line["span"] == ids
+
+
+@pytest.mark.parametrize("traceparent", [TRACEPARENT, None])
+def test_log_lines_in_a_request_carry_the_span_they_are_written_in(
+    monkeypatch, runtime_log, traceparent
+):
+    """The runtime layers bind the request's ids; a span the application records wins."""
+    monkeypatch.setattr(
+        "mainsequence.server.fastapi._local_user",
+        lambda *args: type("Caller", (), {"uid": UID})(),
+    )
+    tracer = TracerProvider().get_tracer("application")
+    lines = {}
+
+    def line(**fields):
+        event = structlog.contextvars.merge_contextvars(None, "info", {"event": "e", **fields})
+        return json.loads(OTelJSONRenderer()(None, "info", event))
+
+    def handler():
+        lines["request"] = line()
+        with tracer.start_as_current_span("own") as own:
+            lines["own"] = line()
+            lines["set by the call"] = line(trace_id="t", span_id="s", parent_span_id="p")
+        lines["after"] = line()
+        return format(own.get_span_context().span_id, "016x")
+
+    headers = {"Authorization": "Bearer t"}
+    if traceparent:
+        headers["traceparent"] = traceparent
+    with TestClient(_app(handler)) as client:
+        own_span = client.get("/work", headers=headers).json()
+
+    [request] = [line for line in runtime_log if line["event"] == "http.request.completed"]
+    trace_id, request_span = request["trace_id"], request["span_id"]
+    caller_span = CALLER_SPAN if traceparent else None
+
+    def ids(name):
+        return tuple(lines[name][key] for key in ("trace_id", "span_id", "parent_span_id"))
+
+    assert request.get("parent_span_id") == caller_span
+    assert ids("request") == ids("after") == (trace_id, request_span, caller_span)
+    assert ids("own") == (trace_id, own_span, request_span)
+    assert ids("set by the call") == ("t", "s", "p")
 
 
 def test_a_field_the_log_call_sets_wins():

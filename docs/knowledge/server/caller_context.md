@@ -174,9 +174,8 @@ span. `parent_span_id` depends on where the line is written:
 
 - **While a FastAPI release handles a request**, it is the span the request
   arrived with, as on the request's own log line, and `null` when the request
-  brought no valid `traceparent`. The runtime layers put the request's three
-  ids on each line, so inside a span your own instrumentation records,
-  `trace_id` and `span_id` are still the request's.
+  brought no valid `traceparent`. Inside a span your own instrumentation
+  records, all three ids are that span's.
 - **Anywhere else**, such as in a Job run, it is set only for a span your own
   instrumentation records. The parent of a Job run's span is on the run's own
   line, which the platform writes.

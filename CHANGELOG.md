@@ -33,6 +33,13 @@ from the platform, and the command signs Docker in with it before it pulls or bu
 It needs a platform that gives the sign-in (`POST /api/v1/image-pull-credentials/`). With an
 earlier platform the command pulls with the sign-in Docker already has, as before.
 
+**A log line written inside your own OpenTelemetry span carries that span's ids again.** Since
+9.0.54, a line written while a FastAPI release handled a request kept the request's `trace_id`
+and `span_id` even inside a span the application records. When the request came without a
+`traceparent`, the line's `parent_span_id` was its own `span_id`. All three ids are now the
+recorded span's, as in the nested `span` object. Lines outside such a span, and ids a log call
+sets itself, are unchanged. An application that records no spans sees no difference.
+
 ## [9.0.59] - 2026-12-30
 
 **`mainsequence base-images list` shows every base image.** The "Main Sequence" group listed the
