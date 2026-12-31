@@ -8444,8 +8444,12 @@ def _sign_docker_in_to_registry_of(image_uri: str) -> str | None:
     if registry.lower() != host.lower():
         return f"The platform's sign-in is for {registry}, not for this registry."
     # The password goes to Docker only: it is not printed, logged or kept.
-    if not sign_docker_in(registry, credential["username"], credential["password"]):
-        return f"Docker could not be signed in to {host} with the platform's sign-in."
+    refusal = sign_docker_in(registry, credential["username"], credential["password"])
+    if refusal is not None:
+        return (
+            f"Docker could not be signed in to {host} with the platform's sign-in. "
+            f"Docker's reason: {refusal}"
+        )
     until = ""
     try:
         expires_at = datetime.datetime.fromisoformat(str(credential.get("expires_at") or ""))

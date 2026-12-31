@@ -85,7 +85,7 @@ def docker_env(cli_mod, monkeypatch):
     def _login(registry, username, password):
         state["docker"].append(("login", registry, username))
         state["passwords"].append(password)
-        return state["login_ok"]
+        return None if state["login_ok"] else "pass not initialized"
 
     def _recipe():
         state["recipe_calls"] += 1
@@ -362,6 +362,7 @@ def test_a_docker_that_refuses_the_sign_in_is_said_when_the_pull_fails(
     assert docker_env["docker"] == [SIGN_IN, ("pull", DEPENDENCY_IMAGE)]
     said = " ".join(result.output.split())
     assert f"Docker could not be signed in to {REGISTRY} with the platform's sign-in." in said
+    assert "Docker's reason: pass not initialized" in said
     assert "Signed Docker in" not in said
     assert PULL_PASSWORD not in said
 
@@ -489,17 +490,17 @@ def test_sign_docker_in_gives_docker_the_password_on_its_input_only(monkeypatch,
     assert docker_utils.image_registry_host(DEPENDENCY_IMAGE) == REGISTRY
     assert not hasattr(docker_utils, "registry_sign_in_command")
     seen = []
-    answer = {"rc": 0}
+    answer = {"rc": 0, "stdout": "Login Succeeded\n", "stderr": "WARNING! stored unencrypted\n"}
 
     def fake_run(cmd, **kwargs):
         seen.append((cmd, kwargs))
         return subprocess.CompletedProcess(
-            cmd, answer["rc"], stdout="Login Succeeded\n", stderr="WARNING! stored unencrypted\n"
+            cmd, answer["rc"], stdout=answer["stdout"], stderr=answer["stderr"]
         )
 
     monkeypatch.setattr(docker_utils.subprocess, "run", fake_run)
 
-    assert docker_utils.sign_docker_in(REGISTRY, PULL_USERNAME, PULL_PASSWORD) is True
+    assert docker_utils.sign_docker_in(REGISTRY, PULL_USERNAME, PULL_PASSWORD) is None
 
     (cmd, kwargs), = seen
     assert cmd == ["docker", "login", REGISTRY, "--username", PULL_USERNAME, "--password-stdin"]
@@ -511,14 +512,23 @@ def test_sign_docker_in_gives_docker_the_password_on_its_input_only(monkeypatch,
     printed = capfd.readouterr()
     assert printed.out == "" and printed.err == ""
 
-    answer["rc"] = 1
-    assert docker_utils.sign_docker_in(REGISTRY, PULL_USERNAME, PULL_PASSWORD) is False
+    # A refusal gives Docker's reason, on one line and never with the password.
+    answer.update(rc=1, stderr=f"error saving credentials:\n  pass not initialized {PULL_PASSWORD}\n")
+    assert docker_utils.sign_docker_in(REGISTRY, PULL_USERNAME, PULL_PASSWORD) == (
+        "error saving credentials: pass not initialized <password>"
+    )
+    answer.update(stdout="", stderr="")
+    assert docker_utils.sign_docker_in(REGISTRY, PULL_USERNAME, PULL_PASSWORD) == (
+        "Docker gave no reason (exit 1)."
+    )
 
     def no_docker(cmd, **kwargs):
         raise FileNotFoundError("docker")
 
     monkeypatch.setattr(docker_utils.subprocess, "run", no_docker)
-    assert docker_utils.sign_docker_in(REGISTRY, PULL_USERNAME, PULL_PASSWORD) is False
+    assert docker_utils.sign_docker_in(REGISTRY, PULL_USERNAME, PULL_PASSWORD) == (
+        "Docker could not be started (FileNotFoundError)."
+    )
 
 
 def test_the_sign_in_for_image_pulls_is_asked_of_the_platform(monkeypatch):

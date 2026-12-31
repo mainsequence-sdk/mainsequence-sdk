@@ -22,6 +22,8 @@ from the platform, and the command signs Docker in with it before it pulls or bu
 - When your Organization's cloud does not give this sign-in yet, or the platform cannot be
   reached, the command goes on with the sign-in Docker already has. If the pull then fails, it
   prints `The image could not be pulled from <registry>.` and the platform's reason.
+- When Docker refuses the sign-in or cannot save it on your computer, and the pull then fails,
+  the command prints Docker's own reason.
 - The password of the sign-in goes to `docker login` on its standard input. It is not part of
   a command line, and it is not printed, logged or written to a file by the SDK.
 - The cloud sign-in commands (`az acr login`, `gcloud auth configure-docker`,

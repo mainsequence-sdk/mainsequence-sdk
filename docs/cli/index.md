@@ -770,6 +770,11 @@ keeps it the way it keeps any `docker login`.
   cannot be reached.** The command goes on with the sign-in Docker already has
   for that registry. If the pull then fails, it prints
   `The image could not be pulled from <registry>.` and the platform's reason.
+- **Docker cannot save the sign-in on your computer.** If the pull then fails,
+  the command prints `Docker's reason:` and what Docker said. Docker Desktop on
+  Linux keeps sign-ins in `pass`, and says `pass not initialized` until you set
+  it up once: make a key with `gpg --generate-key`, then run
+  `pass init <the key's id>`.
 
 Unless `--no-devcontainer` is passed, the command writes
 `.devcontainer/devcontainer.json` with the image and with the checkout mounted

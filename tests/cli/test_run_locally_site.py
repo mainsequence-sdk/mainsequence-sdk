@@ -74,7 +74,7 @@ def site_run(cli_mod, monkeypatch):
 
     def _login(registry, username, password):
         state["docker"].append(("login", registry, username))
-        return True
+        return None
 
     def _validate(code_repository_branch_uid, *, path, content):
         return {"valid": True, "errors": [], "starts": [], "builds": state["builds"]}

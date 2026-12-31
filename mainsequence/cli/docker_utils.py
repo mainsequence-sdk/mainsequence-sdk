@@ -198,13 +198,17 @@ def image_registry_host(image_uri: str) -> str:
     return image_uri.strip().split("/", 1)[0]
 
 
-def sign_docker_in(registry: str, username: str, password: str) -> bool:
+def sign_docker_in(registry: str, username: str, password: str) -> str | None:
     """
-    Sign Docker in to a registry (`docker login`); whether it worked.
+    Sign Docker in to a registry (`docker login`).
+
+    Returns `None` when Docker was signed in, otherwise Docker's own reason. A
+    registry can accept the sign-in and Docker still fail, because it cannot save
+    it on this computer; only Docker's words tell the two apart.
 
     The password goes to Docker on its standard input. It is never part of the
-    command line, which other programs of the computer can read, and Docker's
-    own output is not shown.
+    command line, which other programs of the computer can read, and it is taken
+    out of the reason if Docker repeats it.
     """
     try:
         p = subprocess.run(
@@ -213,9 +217,12 @@ def sign_docker_in(registry: str, username: str, password: str) -> bool:
             capture_output=True,
             text=True,
         )
-    except OSError:
-        return False
-    return p.returncode == 0
+    except OSError as e:
+        return f"Docker could not be started ({type(e).__name__})."
+    if p.returncode == 0:
+        return None
+    said = " ".join((p.stderr or p.stdout or "").replace(password, "<password>").split())
+    return said or f"Docker gave no reason (exit {p.returncode})."
 
 
 def pull_image(image_uri: str) -> int:
