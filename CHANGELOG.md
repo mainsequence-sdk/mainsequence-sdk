@@ -40,6 +40,13 @@ and `span_id` even inside a span the application records. When the request came 
 recorded span's, as in the nested `span` object. Lines outside such a span, and ids a log call
 sets itself, are unchanged. An application that records no spans sees no difference.
 
+**A person can list Agent sessions.** `AgentSession.filter()` and
+`mainsequence agent session list` sent no Organization Environment, which the platform requires
+from a person, so it refused the request with `400`. They now list the sessions of the current
+branch's Environment, as `Agent.filter()` does for Agents, and raise
+`CodeRepositoryEnvironmentContextRequiredError` when the branch has none. A program with its own
+identity sends the same request as before (#313).
+
 ## [9.0.59] - 2026-12-30
 
 **`mainsequence base-images list` shows every base image.** The "Main Sequence" group listed the

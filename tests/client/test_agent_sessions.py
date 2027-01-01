@@ -3,6 +3,7 @@ from pydantic import ValidationError
 
 import mainsequence.client.agent_runtime_models as agent_models_mod
 import mainsequence.client.base as base_mod
+import mainsequence.code_repository_context as code_repository_context
 from tests.client.support import ENVIRONMENT_UID
 
 
@@ -50,10 +51,80 @@ def test_agent_session_filter_supports_archive_history_query(monkeypatch):
                 "ordering": "-started_at",
                 "limit": "20",
                 "offset": "0",
+                "organization_environment_uid": ENVIRONMENT_UID,
             }
         },
         "timeout": 7,
     }
+
+
+@pytest.fixture
+def session_requests(monkeypatch):
+    """The requests AgentSession sends, each answered with one session or an empty list."""
+    requests = []
+
+    class FakeResponse:
+        def __init__(self, status_code, payload):
+            self.status_code = status_code
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    def _fake_make_request(**kwargs):
+        requests.append(kwargs)
+        if kwargs["r_type"] == "GET" and kwargs["url"].endswith("/agent-sessions/"):
+            return FakeResponse(200, {"results": [], "next": None})
+        return FakeResponse(200 if kwargs["r_type"] == "GET" else 201, _session_payload_268())
+
+    monkeypatch.setattr(base_mod, "make_request", _fake_make_request)
+    return requests
+
+
+def test_only_the_session_list_carries_the_branch_environment(session_requests):
+    agent_models_mod.AgentSession.filter()
+    agent_models_mod.AgentSession.get(pk="3f1cc452-43ec-49cb-b2ba-87dbac164d29")
+    agent_models_mod.AgentSession.create(name="review")
+
+    listed, detail, created = (request["payload"] for request in session_requests)
+    assert listed == {"params": {"organization_environment_uid": ENVIRONMENT_UID}}
+    assert detail == {"params": {}}
+    assert created == {"json": {"name": "review"}}
+
+
+def test_session_list_refuses_another_environment(session_requests):
+    with pytest.raises(ValueError, match="cannot override SDK-resolved context"):
+        agent_models_mod.AgentSession.filter(organization_environment_uid=ENVIRONMENT_UID)
+    assert session_requests == []
+
+
+@pytest.mark.parametrize(
+    "environment",
+    [
+        {"MAINSEQUENCE_AUTH_MODE": "runtime_credential"},
+        {"MAINSEQUENCE_AUTH_MODE": "workload_identity"},
+        # The command line in a runtime: `jwt` mode with a token exchanged before.
+        {
+            "MAINSEQUENCE_AUTH_MODE": "jwt",
+            "MAINSEQUENCE_RUNTIME_CREDENTIAL_ID": "credential",
+            "MAINSEQUENCE_RUNTIME_IDENTITY_TOKEN_FILE": "/var/run/token",
+        },
+    ],
+)
+def test_a_program_lists_sessions_without_an_environment_or_a_checkout(
+    monkeypatch, session_requests, environment
+):
+    for name, value in environment.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(
+        code_repository_context,
+        "resolve_organization_environment_uid",
+        lambda operation: pytest.fail("a program's Environment is in its credential"),
+    )
+
+    agent_models_mod.AgentSession.filter(status="running")
+
+    assert session_requests[0]["payload"] == {"params": {"status": "running"}}
 
 
 def test_agent_session_list_and_detail_parse_runtime_capabilities(monkeypatch):
