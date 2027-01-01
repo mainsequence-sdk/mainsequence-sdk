@@ -47,6 +47,11 @@ branch's Environment, as `Agent.filter()` does for Agents, and raise
 `CodeRepositoryEnvironmentContextRequiredError` when the branch has none. A program with its own
 identity sends the same request as before (#313).
 
+**`JobRun`, `DeploymentRun` and `AgentSession` take the `changed_after` filter.** It returns what
+is still open or changed at or after a time, given as an ISO 8601 date-time or a `datetime` with a
+time zone. `JobRun.filter()` also takes `organization_environment_uid`. The list commands take both
+with `--filter`. A platform version without these filters ignores them and returns every row (#312).
+
 ## [9.0.59] - 2026-12-30
 
 **`mainsequence base-images list` shows every base image.** The "Main Sequence" group listed the

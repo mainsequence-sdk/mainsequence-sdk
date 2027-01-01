@@ -1,3 +1,5 @@
+import datetime
+
 import pytest
 from pydantic import ValidationError
 
@@ -125,6 +127,22 @@ def test_a_program_lists_sessions_without_an_environment_or_a_checkout(
     agent_models_mod.AgentSession.filter(status="running")
 
     assert session_requests[0]["payload"] == {"params": {"status": "running"}}
+
+
+@pytest.mark.parametrize(
+    "changed_after",
+    [
+        "2026-12-31T09:45:00+00:00",
+        datetime.datetime(2026, 12, 31, 9, 45, tzinfo=datetime.UTC),
+    ],
+)
+def test_session_list_sends_changed_after(session_requests, changed_after):
+    agent_models_mod.AgentSession.filter(changed_after=changed_after)
+
+    assert session_requests[0]["payload"]["params"] == {
+        "changed_after": "2026-12-31T09:45:00+00:00",
+        "organization_environment_uid": ENVIRONMENT_UID,
+    }
 
 
 def test_agent_session_list_and_detail_parse_runtime_capabilities(monkeypatch):

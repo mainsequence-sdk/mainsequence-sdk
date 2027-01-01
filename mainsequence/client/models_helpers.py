@@ -519,10 +519,14 @@ class JobRun(
     FILTERSET_FIELDS: ClassVar[dict[str, list[str]]] = {
         "job__uid": ["in", "exact"],
         "uid": ["in", "exact"],
+        "organization_environment_uid": ["exact"],
+        "changed_after": ["exact"],
     }
     FILTER_VALUE_NORMALIZERS: ClassVar[dict[str, str]] = {
         "job__uid": "str",
         "uid": "str",
+        "organization_environment_uid": "uid",
+        "changed_after": "str",
     }
 
     @classmethod
@@ -1756,6 +1760,7 @@ class DeploymentRun(
         "state": ["exact", "in"],
         "source": ["exact", "in"],
         "commit_sha": ["exact", "in"],
+        "changed_after": ["exact"],
     }
     FILTER_VALUE_NORMALIZERS: ClassVar[dict[str, str]] = {
         "code_repository_branch_uid": "uid",
@@ -1766,6 +1771,7 @@ class DeploymentRun(
         "state": "str",
         "source": "str",
         "commit_sha": "str",
+        "changed_after": "str",
     }
     READ_QUERY_PARAMS: ClassVar[dict[str, str]] = {
         "created_after": "str",

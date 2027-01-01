@@ -1117,6 +1117,7 @@ class AgentSession(
         "created_by_user_uid": ["exact"],
         "is_archived": ["exact"],
         "status": ["exact"],
+        "changed_after": ["exact"],
         "search": ["exact"],
         "q": ["exact"],
     }
@@ -1129,6 +1130,7 @@ class AgentSession(
         "created_by_user_uid": "uid",
         "is_archived": "bool",
         "status": "str",
+        "changed_after": "str",
         "search": "str",
         "q": "str",
     }
