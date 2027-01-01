@@ -78,7 +78,7 @@ dev = [
   "pipdeptree",
   "pre-commit",
   # mkdocstrings 0.30 constructs Highlight without the md argument required since 12.
-  "pymdown-extensions>=11.0.1,<12",
+  "pymdown-extensions>=11.0.1,<15",
   "pytest>=9.0.3",
   "ruff>=0.14.0",
   "twine",
