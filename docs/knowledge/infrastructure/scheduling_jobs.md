@@ -161,6 +161,23 @@ usage = job_runs[0].get_resource_usage()
 aggregate CPU, memory, and disk samples. Application code does not supply an
 Organization Environment UID to read the run's application logs.
 
+A program that keeps its own copy of the runs can ask only for what changed
+since its last read:
+
+```python
+changed = JobRun.filter(
+    organization_environment_uid="<ENVIRONMENT_UID>",
+    changed_after="2026-12-31T09:45:00Z",
+)
+```
+
+It returns the runs that are still open, and those that ended or got their final
+status at or after that time. `changed_after` is an ISO 8601 date-time or a
+`datetime` with a time zone. The Environment is optional. `DeploymentRun.filter()`
+and `AgentSession.filter()` take `changed_after` too, and the list commands take
+it as `--filter changed_after=2026-12-31T09:45:00Z`. A platform version without
+this filter ignores it and returns every row.
+
 ## Choose the compute of one run
 
 A manual run uses the Job's CPU, memory and GPUs unless the call names its own.

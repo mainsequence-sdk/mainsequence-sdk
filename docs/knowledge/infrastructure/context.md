@@ -48,6 +48,12 @@ Environment. Operations requiring a registered branch raise
 Environment error retains its existing branch-error superclass; both can be
 caught through `CodeRepositoryContextError`.
 
+`AgentSession.filter()` and `mainsequence agent session list` list the sessions of
+the current registered branch's Environment, as `Agent.filter()` lists its Agents.
+A program with its own identity (a runtime credential or a workload identity)
+lists the sessions of its credential's Environment and needs no Git checkout for
+it. Reading one session by its UID needs no Environment.
+
 For example, on an unregistered `test` branch, `get_git_source_context()` works and
 `get_code_repository_context()` can return the unregistered snapshot.
 `Secret.filter()` raises a missing-Environment error. Login, User directory calls,

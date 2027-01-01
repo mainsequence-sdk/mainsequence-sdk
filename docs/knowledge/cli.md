@@ -124,7 +124,10 @@ mainsequence code-repository sync --path .
 # The image the platform runs the repository's code on
 mainsequence code-repository build-docker-env --path .
 # pulls the dependency image the platform built for these requirements, or builds it
-# with the platform's recipe, and writes .devcontainer/devcontainer.json (code at /workspace)
+# with the platform's recipe, and writes .devcontainer/devcontainer.json (code at /workspace);
+# signs Docker in to the registry of the Organization's cloud by itself, with a short-lived
+# sign-in from the platform; it stops with the platform's message when an Organization admin
+# blocked image pulls for the person
 
 # Start one Job, API or Agent of the workflow files on that image, as the platform would
 mainsequence code-repository run-locally <KEY> --path .

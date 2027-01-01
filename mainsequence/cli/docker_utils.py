@@ -8,6 +8,7 @@ Docker environment helpers for `mainsequence code-repository build-docker-env`:
 - Create/update .devcontainer/devcontainer.json
 - Find the dependency image the platform already built for the checkout's
   requirements, and pull it from the registry of the Organization's cloud account
+- Sign Docker in to that registry with the sign-in the platform gives
 - Otherwise build that image locally with the platform's dependency recipe
 
 A dependency image is a base image with what the repository's requirements ask
@@ -197,22 +198,31 @@ def image_registry_host(image_uri: str) -> str:
     return image_uri.strip().split("/", 1)[0]
 
 
-def registry_sign_in_command(host: str) -> str:
+def sign_docker_in(registry: str, username: str, password: str) -> str | None:
     """
-    The command that signs Docker in to a registry, by the cloud its name shows.
-    A registry of none of the three clouds gets Docker's own sign-in.
+    Sign Docker in to a registry (`docker login`).
+
+    Returns `None` when Docker was signed in, otherwise Docker's own reason. A
+    registry can accept the sign-in and Docker still fail, because it cannot save
+    it on this computer; only Docker's words tell the two apart.
+
+    The password goes to Docker on its standard input. It is never part of the
+    command line, which other programs of the computer can read, and it is taken
+    out of the reason if Docker repeats it.
     """
-    if host.endswith(".azurecr.io"):
-        return f"az acr login --name {host[: -len('.azurecr.io')]}"
-    if host.endswith("-docker.pkg.dev") or host == "gcr.io" or host.endswith(".gcr.io"):
-        return f"gcloud auth configure-docker {host}"
-    ecr = re.fullmatch(r"\d+\.dkr\.ecr\.([a-z0-9-]+)\.amazonaws\.com", host)
-    if ecr:
-        return (
-            f"aws ecr get-login-password --region {ecr.group(1)} | "
-            f"docker login --username AWS --password-stdin {host}"
+    try:
+        p = subprocess.run(
+            ["docker", "login", registry, "--username", username, "--password-stdin"],
+            input=password,
+            capture_output=True,
+            text=True,
         )
-    return f"docker login {host}"
+    except OSError as e:
+        return f"Docker could not be started ({type(e).__name__})."
+    if p.returncode == 0:
+        return None
+    said = " ".join((p.stderr or p.stdout or "").replace(password, "<password>").split())
+    return said or f"Docker gave no reason (exit {p.returncode})."
 
 
 def pull_image(image_uri: str) -> int:

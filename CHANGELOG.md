@@ -4,6 +4,54 @@ All notable changes to this project should be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows versioned releases.
 
+## [9.0.60] - 2027-01-01
+
+**The command line signs Docker in to your cloud's registry for you.**
+`mainsequence code-repository build-docker-env`, and `mainsequence code-repository run-locally`
+with the key of a static site, pull images from the registry of your Organization's cloud
+account. You had to sign Docker in to that registry yourself, with your own access to that
+cloud; a refused pull printed your cloud's sign-in command and sent you to the administrator
+of your cloud. Now every person of the Organization gets a short-lived sign-in to that registry
+from the platform, and the command signs Docker in with it before it pulls or builds:
+
+- Before the pull, and before a local build (which pulls the base image), the command prints
+  `Signed Docker in to <registry> until <time>.` The platform is asked once in a command, and
+  not at all when `run-locally` finds the builder image on your computer already.
+- An Organization admin can block people or Teams from pulling images. For a blocked person the
+  command prints the platform's message and stops without pulling.
+- When your Organization's cloud does not give this sign-in yet, or the platform cannot be
+  reached, the command goes on with the sign-in Docker already has. If the pull then fails, it
+  prints `The image could not be pulled from <registry>.` and the platform's reason.
+- When Docker refuses the sign-in or cannot save it on your computer, and the pull then fails,
+  the command prints Docker's own reason.
+- The password of the sign-in goes to `docker login` on its standard input. It is not part of
+  a command line, and it is not printed, logged or written to a file by the SDK.
+- The cloud sign-in commands (`az acr login`, `gcloud auth configure-docker`,
+  `aws ecr get-login-password`) are no longer printed, and `base-images list` no longer says to
+  pull with your own access.
+
+It needs a platform that gives the sign-in (`POST /api/v1/image-pull-credentials/`). With an
+earlier platform the command pulls with the sign-in Docker already has, as before.
+
+**A log line written inside your own OpenTelemetry span carries that span's ids again.** Since
+9.0.54, a line written while a FastAPI release handled a request kept the request's `trace_id`
+and `span_id` even inside a span the application records. When the request came without a
+`traceparent`, the line's `parent_span_id` was its own `span_id`. All three ids are now the
+recorded span's, as in the nested `span` object. Lines outside such a span, and ids a log call
+sets itself, are unchanged. An application that records no spans sees no difference.
+
+**A person can list Agent sessions.** `AgentSession.filter()` and
+`mainsequence agent session list` sent no Organization Environment, which the platform requires
+from a person, so it refused the request with `400`. They now list the sessions of the current
+branch's Environment, as `Agent.filter()` does for Agents, and raise
+`CodeRepositoryEnvironmentContextRequiredError` when the branch has none. A program with its own
+identity sends the same request as before (#313).
+
+**`JobRun`, `DeploymentRun` and `AgentSession` take the `changed_after` filter.** It returns what
+is still open or changed at or after a time, given as an ISO 8601 date-time or a `datetime` with a
+time zone. `JobRun.filter()` also takes `organization_environment_uid`. The list commands take both
+with `--filter`. A platform version without these filters ignores them and returns every row (#312).
+
 ## [9.0.59] - 2026-12-30
 
 **`mainsequence base-images list` shows every base image.** The "Main Sequence" group listed the

@@ -29,6 +29,7 @@ from mainsequence.runtime_credential_exchange import (
     RuntimeIdentityTokenError,
     exchange_runtime_credential,
     identity_token_file_from_environment,
+    runtime_credential_configured,
     send_with_exchange_retries,
 )
 from mainsequence.workload_identity import (
@@ -252,6 +253,18 @@ def _default_auth_provider_kind() -> str | None:
         return "jwt"
 
     return None
+
+
+def uses_program_identity() -> bool:
+    """Say whether this process signs in as a program and not as a person.
+
+    The runtime credential's settings count by themselves: the command line runs
+    its SDK calls in `jwt` mode, also with a token exchanged from that credential.
+    """
+    return runtime_credential_configured() or _default_auth_provider_kind() in {
+        "runtime_credential",
+        WORKLOAD_IDENTITY_AUTH_MODE,
+    }
 
 
 def _decode_jwt_exp(token: str | None) -> int | None:

@@ -68,8 +68,10 @@ def add_otel_trace_context(logger, method_name, event_dict):
     ``trace_id``, ``span_id`` and ``parent_span_id`` are top-level fields of
     every line, from the current span context whether or not it is recording,
     and ``None`` without one; a field the log call sets wins (ADR 0042). Only a
-    recording span knows its parent. The nested ``span`` object is written as
-    before, for one more minor release.
+    recording span knows its parent. In a request, the runtime layers bind the
+    request's ids to every line (ADR 0043): they stay, unless the line is
+    written in a span the application records, whose ids replace them. The
+    nested ``span`` object is written as before, for one more minor release.
     """
     span = trace.get_current_span()
     ctx = span.get_span_context()
@@ -80,6 +82,16 @@ def add_otel_trace_context(logger, method_name, event_dict):
         "span_id": format(ctx.span_id, "016x") if ctx.is_valid else None,
         "parent_span_id": format(parent.span_id, "016x") if parent else None,
     }
+    if recording:
+        # Bound ids name the request's span, not the one the line is written in.
+        # Ids that differ from them were set by the log call.
+        bound = structlog.contextvars.get_contextvars()
+        if all(
+            key in bound and event_dict.get(key) == bound[key] for key in ("trace_id", "span_id")
+        ):
+            for key in ids:
+                if event_dict.get(key) == bound.get(key):
+                    event_dict.pop(key, None)
     for key, value in ids.items():
         event_dict.setdefault(key, value)
 

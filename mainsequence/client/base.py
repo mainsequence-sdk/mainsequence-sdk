@@ -399,6 +399,8 @@ class BaseObjectOrm:
                 return str(normalized_bool).lower()
             return normalized_bool
         if normalizer == "str":
+            if isinstance(value, datetime):
+                return value.isoformat()
             return str(value).strip()
         if callable(normalizer):
             try:

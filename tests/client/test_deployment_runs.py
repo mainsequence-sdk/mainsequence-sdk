@@ -238,6 +238,7 @@ def test_deployment_run_collection_and_detail_use_unified_resource_release_contr
     runs = models_helpers_mod.DeploymentRun.filter(
         target_type="resource_release",
         target_uid=release_uid,
+        changed_after=datetime.datetime(2026, 12, 31, 9, 45, tzinfo=datetime.UTC),
     )
     detail = models_helpers_mod.DeploymentRun.get(pk=run_uid)
 
@@ -262,6 +263,7 @@ def test_deployment_run_collection_and_detail_use_unified_resource_release_contr
             "code_repository_branch_uid": CODE_REPOSITORY_BRANCH_UID,
             "target_type": "resource_release",
             "target_uid": release_uid,
+            "changed_after": "2026-12-31T09:45:00+00:00",
         }
     }
     assert captured[1]["url"].endswith(f"/deployment-runs/{run_uid}/")

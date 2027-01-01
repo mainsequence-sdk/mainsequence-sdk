@@ -1,3 +1,6 @@
+import datetime
+from uuid import UUID
+
 import pytest
 
 import mainsequence.client.base as base_mod
@@ -89,10 +92,24 @@ def test_job_run_uid_filters_send_canonical_query_parameters(monkeypatch):
 
     assert models_helpers_mod.JobRun.filter(job__uid=first_uid) == []
     assert models_helpers_mod.JobRun.filter(job__uid__in=[first_uid, second_uid]) == []
+    models_helpers_mod.JobRun.filter(
+        organization_environment_uid=UUID(ENVIRONMENT_UID),
+        changed_after="2026-12-31T09:45:00Z",
+    )
+    models_helpers_mod.JobRun.filter(
+        changed_after=datetime.datetime(2026, 12, 31, 9, 45, tzinfo=datetime.UTC)
+    )
     assert captured_params == [
         {"job__uid": first_uid},
         {"job__uid__in": f"{first_uid},{second_uid}"},
+        {
+            "organization_environment_uid": ENVIRONMENT_UID,
+            "changed_after": "2026-12-31T09:45:00Z",
+        },
+        {"changed_after": "2026-12-31T09:45:00+00:00"},
     ]
+    with pytest.raises(ValueError, match=r"Unsupported JobRun filter\(s\): changed_before"):
+        models_helpers_mod.JobRun.filter(changed_before="2026-12-31T09:45:00Z")
 
 
 def test_job_run_deserializes_uid_payload_without_id():

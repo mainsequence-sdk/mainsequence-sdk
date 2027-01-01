@@ -34,7 +34,7 @@ from .observability import (
     OwnerResourceUsageMixin,
     PublicLogLevel,
 )
-from .utils import make_request, serialize_to_json
+from .utils import make_request, serialize_to_json, uses_program_identity
 from .value_sets import OpenStrEnum, OpenValueSet
 
 DEFAULT_AGENT_SESSION_LONG_REQUEST_TIMEOUT = (5.0, 900.0)
@@ -1102,6 +1102,7 @@ AgentSessionInsights = PiAgentSessionInsights | TauAgentSessionInsights
 
 
 class AgentSession(
+    CurrentCodeRepositoryEnvironmentResourceMixin,
     EnvironmentLogSearchMixin,
     OwnerLogMixin,
     BaseObjectOrm,
@@ -1116,6 +1117,7 @@ class AgentSession(
         "created_by_user_uid": ["exact"],
         "is_archived": ["exact"],
         "status": ["exact"],
+        "changed_after": ["exact"],
         "search": ["exact"],
         "q": ["exact"],
     }
@@ -1128,9 +1130,19 @@ class AgentSession(
         "created_by_user_uid": "uid",
         "is_archived": "bool",
         "status": "str",
+        "changed_after": "str",
         "search": "str",
         "q": "str",
     }
+
+    @classmethod
+    def _sdk_owned_query_context(cls, operation: str) -> dict[str, str]:
+        # Only the list needs an Environment, and only from a person. The platform
+        # takes a program's from its credential, so a program can list sessions
+        # without a Git checkout or a registered branch.
+        if operation != f"{cls.__name__}.filter" or uses_program_identity():
+            return {}
+        return super()._sdk_owned_query_context(operation)
 
     @classmethod
     def search_logs(
