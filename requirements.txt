@@ -94,7 +94,7 @@ opentelemetry-sdk==1.46.1
     #   opentelemetry-exporter-otlp-common
     #   opentelemetry-exporter-otlp-proto-grpc
     #   opentelemetry-exporter-otlp-proto-http
-opentelemetry-semantic-conventions==0.67b1
+opentelemetry-semantic-conventions==0.67b2
     # via opentelemetry-sdk
 packaging==26.4
     # via mainsequence
