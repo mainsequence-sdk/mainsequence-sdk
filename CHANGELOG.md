@@ -4,7 +4,7 @@ All notable changes to this project should be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows versioned releases.
 
-## [9.0.60] - Unreleased
+## [9.0.60] - 2027-01-01
 
 **The command line signs Docker in to your cloud's registry for you.**
 `mainsequence code-repository build-docker-env`, and `mainsequence code-repository run-locally`
