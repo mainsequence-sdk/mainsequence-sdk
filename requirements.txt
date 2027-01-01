@@ -3,9 +3,9 @@
 -e .
 annotated-doc==0.0.7
     # via typer
-annotated-types==0.8.0
+annotated-types==0.9.0
     # via pydantic
-anyio==4.14.2
+anyio==4.16.0
     # via starlette
 cachetools==8.0.5
     # via mainsequence
@@ -51,7 +51,7 @@ keyring==25.7.0
     # via mainsequence
 mainsequence-runtime==0.1.0
     # via mainsequence
-markdown-it-py==4.3.0
+markdown-it-py==4.4.0
     # via rich
 mdurl==0.1.2
     # via markdown-it-py
@@ -59,7 +59,7 @@ more-itertools==11.2.1
     # via
     #   jaraco-classes
     #   jaraco-functools
-opentelemetry-api==1.46.1
+opentelemetry-api==1.46.2
     # via
     #   mainsequence
     #   opentelemetry-exporter-http-transport
@@ -69,21 +69,21 @@ opentelemetry-api==1.46.1
     #   opentelemetry-semantic-conventions
 opentelemetry-exporter-http-transport==0.67b1
     # via opentelemetry-exporter-otlp-proto-http
-opentelemetry-exporter-otlp==1.46.1
+opentelemetry-exporter-otlp==1.46.2
     # via mainsequence
 opentelemetry-exporter-otlp-common==0.67b1
     # via
     #   opentelemetry-exporter-otlp-proto-grpc
     #   opentelemetry-exporter-otlp-proto-http
-opentelemetry-exporter-otlp-proto-common==1.46.1
+opentelemetry-exporter-otlp-proto-common==1.46.2
     # via
     #   opentelemetry-exporter-otlp-proto-grpc
     #   opentelemetry-exporter-otlp-proto-http
-opentelemetry-exporter-otlp-proto-grpc==1.46.1
+opentelemetry-exporter-otlp-proto-grpc==1.46.2
     # via opentelemetry-exporter-otlp
-opentelemetry-exporter-otlp-proto-http==1.46.1
+opentelemetry-exporter-otlp-proto-http==1.46.2
     # via opentelemetry-exporter-otlp
-opentelemetry-proto==1.46.1
+opentelemetry-proto==1.46.2
     # via
     #   opentelemetry-exporter-otlp-proto-common
     #   opentelemetry-exporter-otlp-proto-grpc
@@ -98,9 +98,9 @@ opentelemetry-semantic-conventions==0.67b1
     # via opentelemetry-sdk
 packaging==26.4
     # via mainsequence
-portalocker==4.4.2
+portalocker==4.5.0
     # via concurrent-log-handler
-protobuf==7.37.0
+protobuf==7.37.1
     # via
     #   googleapis-common-protos
     #   mainsequence
@@ -115,7 +115,7 @@ pydantic==2.14.4
     #   typer
 pydantic-core==2.50.5
     # via pydantic
-pygments==2.21.0
+pygments==2.21.1
     # via
     #   mainsequence
     #   rich
@@ -136,13 +136,13 @@ secretstorage==3.5.0 ; sys_platform == 'linux'
     # via keyring
 shellingham==1.5.4
     # via typer
-starlette==1.7.0
+starlette==1.11.2
     # via mainsequence-runtime
 structlog==26.1.0
     # via
     #   mainsequence
     #   mainsequence-runtime
-typer==0.29.3
+typer==0.30.3
     # via mainsequence
 typing-extensions==4.16.0
     # via
